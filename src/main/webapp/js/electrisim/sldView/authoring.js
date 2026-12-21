@@ -24,7 +24,7 @@ export function createElement(view, entry, p) {
     cell.vertex = true;
     model.beginUpdate();
     try {
-        graph.addCell(cell, graph.getDefaultParent());
+        graph.addCell(cell, entry.annot ? annotationLayer(view) : graph.getDefaultParent());
         if (typeof window.electrisimConfigureNewCells === 'function') window.electrisimConfigureNewCells(graph, [cell]);
         styleResultsNow(model, [cell]);
     } finally {
@@ -32,6 +32,14 @@ export function createElement(view, entry, p) {
     }
     graph.setSelectionCell(cell);
     return cell;
+}
+
+/** Text and notes go to a layer named "Annotations" when there is one you can edit; else to the active layer. */
+function annotationLayer(view) {
+    const model = view.model;
+    const layer = (model.getChildren(model.getRoot()) || []).find((l) => /^annotations?$/i.test(String(l.value || '').trim())
+        && model.isVisible(l) && !view.isLocked(l));
+    return layer || view.graph.getDefaultParent();
 }
 
 /** The wire style the old canvas uses for a new connection, with these pins. */
