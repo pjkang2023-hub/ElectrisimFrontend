@@ -14,6 +14,7 @@ import { IEC_SYMBOLS } from '../sldStyle.js';
 import { portsFor, portPoint, busPort, busPortInLine, checkConnection } from './ports.js';
 import { createElement, connectEnds, runAction, pasteAt, deleteSelection } from './authoring.js';
 import { routeMode, autoWiresOf, wiresForRouteCommand, routeWires, dragSegment, storeRoute } from './router.js';
+import { guideSession, snapToGuides, flipSelection, alignSelection, distributeSelection } from './editTools.js';
 
 const PORT_R = 4;          // port dot radius, screen pixels
 const PORT_SNAP = 14;      // how near (screen pixels) the pointer must come to a port
@@ -21,6 +22,7 @@ const PORT_SNAP = 14;      // how near (screen pixels) the pointer must come to 
 const SVG = 'http://www.w3.org/2000/svg';
 const TILE = 1000;
 const GRID = 10;
+const GUIDE_PX = 6;          // screen pixels within which a drag lines up with a guide
 
 /**
  * A hand-shaped wire whose one end moved by (dx, dy): the bend next to that end moves with it
@@ -574,7 +576,23 @@ export class SldView {
                     const path = 'M' + pts.map((p) => f1(p.x) + ' ' + f1(p.y)).join('L');
                     if (n) for (const pe of n.el.querySelectorAll('path')) pe.setAttribute('d', path);
                 } else {
-                    const ddx = dx / this.scale, ddy = dy / this.scale;
+                    let ddx = dx / this.scale, ddy = dy / this.scale;
+                    if (mode.kind === 'move') {
+                        // Grid snap, then guides: a centre or terminal lining up with another element's wins.
+                        // Hold Alt to move freely on the grid.
+                        const gx = Math.round(ddx / GRID) * GRID, gy = Math.round(ddy / GRID) * GRID;
+                        let lines = [];
+                        ddx = gx; ddy = gy;
+                        if (!e.altKey) {
+                            if (!mode.guides) mode.guides = guideSession(this, mode.cells);
+                            const g = snapToGuides(mode.guides, dx / this.scale, dy / this.scale, GUIDE_PX / this.scale);
+                            if (g.snappedX) ddx = g.dx;
+                            if (g.snappedY) ddy = g.dy;
+                            lines = g.lines;
+                        }
+                        mode.off = { dx: ddx, dy: ddy };
+                        this.portLayer.innerHTML = lines.map((l) => `<line class="guide" x1="${f1(l.x1)}" y1="${f1(l.y1)}" x2="${f1(l.x2)}" y2="${f1(l.y2)}"/>`).join('');
+                    }
                     this.overlay.setAttribute('transform', mode.kind === 'move' ? `translate(${f1(ddx)} ${f1(ddy)})` : '');
                     if (mode.kind === 'move') {
                         for (const c of mode.cells) {
@@ -616,7 +634,9 @@ export class SldView {
                     this.redraw([mode.cell]);
                 } else if (mode.kind === 'move') {
                     for (const c of mode.cells) { const n = this.nodes.get(c.id); if (n) n.el.removeAttribute('transform'); }
-                    if (ddx || ddy) this.moveCells(mode.cells, ddx, ddy);
+                    const off = mode.off || { dx: ddx, dy: ddy };
+                    const mx = Math.round(off.dx * 100) / 100, my = Math.round(off.dy * 100) / 100;
+                    if (mx || my) this.moveCells(mode.cells, mx, my);
                 } else if (mode.kind === 'resize') {
                     this.resizeBus(mode.cell, mode.side, ddx);
                 } else if (mode.kind === 'band' && mode.box) {
@@ -652,6 +672,8 @@ export class SldView {
             else if (mod && k === 'a') act('selectAll');
             else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); deleteSelection(this); }
             else if (!mod && k === 'r') { ev.preventDefault(); this.rotateSelection(ev.shiftKey ? -90 : 90); }
+            else if (!mod && k === 'h') { ev.preventDefault(); this.flipSelection('h'); }
+            else if (!mod && k === 'v') { ev.preventDefault(); this.flipSelection('v'); }
             else if (!mod && k === 'f') { ev.preventDefault(); this.fit(); }
             else if (ev.key === '+' || ev.key === '=') { ev.preventDefault(); this.zoom(1.25); }
             else if (ev.key === '-') { ev.preventDefault(); this.zoom(0.8); }
@@ -674,6 +696,12 @@ export class SldView {
     // ---------- building: palette, terminals, wires ----------
 
     deleteSelection() { deleteSelection(this); }
+    /** Align ('left'|'center'|'right'|'top'|'middle'|'bottom'); -1 when fewer than two are selected. */
+    alignSelection(how) { return alignSelection(this, how); }
+    /** Equal gaps along 'h' or 'v'; -1 when fewer than three are selected. */
+    distributeSelection(axis) { return distributeSelection(this, axis); }
+    /** Mirror the selected symbols ('h' or 'v'); their wires re-route. */
+    flipSelection(axis) { return flipSelection(this, axis); }
 
     /** Select the elements and wires wholly inside a box (diagram coordinates). */
     selectInBox(b, add) {

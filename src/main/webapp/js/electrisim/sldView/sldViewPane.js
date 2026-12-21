@@ -15,7 +15,7 @@ const CSS = `
   font:12px Inter,'Segoe UI',Roboto,Arial,sans-serif;color:#1f2328;min-width:${PANE_MIN}px}
 .sldv-split{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:3}
 .sldv-split:hover,.sldv-split.drag{background:rgba(9,105,218,.25)}
-.sldv-bar{display:flex;align-items:center;gap:2px;padding:4px 6px;border-bottom:1px solid #d0d7de;background:#f6f8fa;flex:none}
+.sldv-bar{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:4px 6px;border-bottom:1px solid #d0d7de;background:#f6f8fa;flex:none}
 .sldv-title{font-weight:600;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sldv-title small{font-weight:400;color:#57606a;margin-left:6px}
 .sldv-bar button{border:1px solid transparent;background:none;border-radius:4px;width:26px;height:24px;padding:0;cursor:pointer;color:#1f2328;
@@ -60,6 +60,13 @@ const CSS = `
 .sldv-tip.show{display:block}
 .sldv-tip.ok{background:#1a7f37}
 .sldv-bar button.on{background:#ddf4ff;border-color:#54aeff}
+.sldv-svg .guide{stroke:#e5534b;stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;pointer-events:none}
+.sldv-menu{position:absolute;z-index:20;background:#fff;border:1px solid #d0d7de;border-radius:6px;box-shadow:0 6px 18px rgba(31,35,40,.15);padding:4px;display:none;font-size:12px}
+.sldv-menu.show{display:block}
+.sldv-menu button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;padding:4px 10px 4px 6px;border-radius:4px;cursor:pointer;color:#1f2328;text-align:left;white-space:nowrap}
+.sldv-menu button:hover{background:#eaeef2}
+.sldv-menu svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
+.sldv-menu hr{border:0;border-top:1px solid #d0d7de;margin:4px 0}
 `;
 
 const ICON = {
@@ -72,8 +79,58 @@ const ICON = {
     pal: '<svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>',
     del: '<svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5"/></svg>',
     undo: '<svg viewBox="0 0 16 16"><path d="M5 3L2 6l3 3M2 6h7.5a4 4 0 0 1 0 8H7"/></svg>',
+    flipH: '<svg viewBox="0 0 16 16"><path d="M8 1.5v13M6 4L2 12h4zM10 4l4 8h-4z"/></svg>',
+    flipV: '<svg viewBox="0 0 16 16"><path d="M1.5 8h13M4 6l8-4v4zM4 10l8 4v-4z"/></svg>',
+    align: '<svg viewBox="0 0 16 16"><path d="M2 2v12M4 4.5h8M4 11.5h5"/><rect x="4" y="3" width="8" height="3"/><rect x="4" y="10" width="5" height="3"/></svg>',
+    aLeft: '<svg viewBox="0 0 16 16"><path d="M2 2v12"/><rect x="4" y="3" width="9" height="3"/><rect x="4" y="10" width="5" height="3"/></svg>',
+    aCenter: '<svg viewBox="0 0 16 16"><path d="M8 1v14"/><rect x="3" y="3" width="10" height="3"/><rect x="5" y="10" width="6" height="3"/></svg>',
+    aRight: '<svg viewBox="0 0 16 16"><path d="M14 2v12"/><rect x="3" y="3" width="9" height="3"/><rect x="7" y="10" width="5" height="3"/></svg>',
+    aTop: '<svg viewBox="0 0 16 16"><path d="M2 2h12"/><rect x="3" y="4" width="3" height="9"/><rect x="10" y="4" width="3" height="5"/></svg>',
+    aMiddle: '<svg viewBox="0 0 16 16"><path d="M1 8h14"/><rect x="3" y="3" width="3" height="10"/><rect x="10" y="5" width="3" height="6"/></svg>',
+    aBottom: '<svg viewBox="0 0 16 16"><path d="M2 14h12"/><rect x="3" y="3" width="3" height="9"/><rect x="10" y="7" width="3" height="5"/></svg>',
+    dH: '<svg viewBox="0 0 16 16"><path d="M1.5 2v12M14.5 2v12"/><rect x="6" y="4" width="4" height="8"/></svg>',
+    dV: '<svg viewBox="0 0 16 16"><path d="M2 1.5h12M2 14.5h12"/><rect x="4" y="6" width="8" height="4"/></svg>',
     redo: '<svg viewBox="0 0 16 16"><path d="M11 3l3 3-3 3M14 6H6.5a4 4 0 0 0 0 8H9"/></svg>',
 };
+
+const ALIGN_ITEMS = [
+    ['left', 'aLeft', 'Align left'], ['center', 'aCenter', 'Align centres', 'Line up on the first element selected'], ['right', 'aRight', 'Align right'], null,
+    ['top', 'aTop', 'Align top'], ['middle', 'aMiddle', 'Align middles', 'Line up on the first element selected'], ['bottom', 'aBottom', 'Align bottom'], null,
+    ['h', 'dH', 'Distribute across'], ['v', 'dV', 'Distribute down'],
+];
+
+/** The Align menu under its toolbar button; each item is one undo step. */
+function toggleAlignMenu(pane, view, btn) {
+    let m = pane.el.querySelector('.sldv-menu');
+    if (!m) {
+        m = document.createElement('div');
+        m.className = 'sldv-menu';
+        m.innerHTML = ALIGN_ITEMS.map((it) => (it ? `<button data-how="${it[0]}"${it[3] ? ` title="${it[3]}"` : ''}>${ICON[it[1]]}${it[2]}</button>` : '<hr>')).join('');
+        pane.el.appendChild(m);
+        m.addEventListener('click', (ev) => {
+            const b = ev.target.closest('button');
+            if (!b) return;
+            m.classList.remove('show');
+            const how = b.getAttribute('data-how');
+            const dist = how === 'h' || how === 'v';
+            const n = dist ? view.distributeSelection(how) : view.alignSelection(how);
+            pane.status.textContent = n < 0 ? (dist ? 'Select three or more elements to distribute' : 'Select two or more elements to align')
+                : n ? `${dist ? 'Distributed' : 'Aligned'} ${n} element${n === 1 ? '' : 's'} (Ctrl+Z undoes it)` : 'Already in line';
+            setTimeout(() => view.svg && view.svg.focus({ preventScroll: true }), 0);
+        });
+        document.addEventListener('pointerdown', (ev) => { if (!m.contains(ev.target) && !ev.target.closest('[data-cmd="align"]')) m.classList.remove('show'); }, true);
+    }
+    const show = !m.classList.contains('show');
+    if (show) {
+        const r = btn.getBoundingClientRect(), pr = pane.el.getBoundingClientRect();
+        m.style.top = (r.bottom - pr.top + 2) + 'px';
+        m.classList.add('show');
+        // under the button, kept inside the pane
+        m.style.left = Math.max(4, Math.min(r.left - pr.left, pr.width - m.offsetWidth - 4)) + 'px';
+        return;
+    }
+    m.classList.remove('show');
+}
 
 function editorUi() {
     return window.App && window.App._editorUi;
@@ -148,6 +205,9 @@ export async function openSldView() {
         + `<button data-cmd="zin" title="Zoom in (+)">${ICON.zin}</button>`
         + `<button data-cmd="zout" title="Zoom out (-)">${ICON.zout}</button>`
         + `<button data-cmd="rot" title="Rotate selection 90° (R; Shift+R the other way)">${ICON.rot}</button>`
+        + `<button data-cmd="flipH" title="Flip the selected symbols left to right (H)">${ICON.flipH}</button>`
+        + `<button data-cmd="flipV" title="Flip the selected symbols top to bottom (V)">${ICON.flipV}</button>`
+        + `<button data-cmd="align" title="Align or distribute the selected elements">${ICON.align}</button>`
         + `<button data-cmd="route" title="Route wires square around symbols: the selected wires, or the wires of the selected elements, or all wires when nothing is selected (one undo step)">${ICON.route}</button>`
         + `<button data-cmd="del" title="Delete the selection with its wires (Delete)">${ICON.del}</button>`
         + `<button data-cmd="undo" title="Undo (Ctrl+Z)">${ICON.undo}</button>`
@@ -201,6 +261,11 @@ export async function openSldView() {
         else if (cmd === 'zout') view.zoom(0.8);
         else if (cmd === 'rot') view.rotateSelection(90);
         else if (cmd === 'del') view.deleteSelection();
+        else if (cmd === 'flipH' || cmd === 'flipV') {
+            const n = view.flipSelection(cmd === 'flipH' ? 'h' : 'v');
+            pane.status.textContent = n ? `Flipped ${n} symbol${n === 1 ? '' : 's'}` : 'Select symbols to flip (bus bars do not flip)';
+        }
+        else if (cmd === 'align') toggleAlignMenu(pane, view, b);
         else if (cmd === 'route') { const n = view.routeSelection(); pane.status.textContent = n ? `Routed ${n} wire${n === 1 ? '' : 's'} (Ctrl+Z undoes it)` : 'No wires to route'; }
         else if (cmd === 'undo') ui.actions.get('undo').funct();
         else if (cmd === 'redo') ui.actions.get('redo').funct();
