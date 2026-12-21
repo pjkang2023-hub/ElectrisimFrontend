@@ -5,11 +5,13 @@
  * canvas, on the same model: edit in either and the other follows. The view module loads only
  * when the pane first opens.
  *
- * Full-window mode (SLD plan phase 5, first switch-over slice, opt-in): View > New SLD Editor
+ * Full-window mode (SLD plan phase 5; the default start since slice 4): View > New SLD Editor
  * (full window), or the pane's expand button, lays the pane over the whole drawing area - the old
  * canvas, its sidebar and format panel are covered, the menu bar, toolbar and page tabs stay. The
  * old canvas stays loaded underneath, so every dialog and study works as before. The choice is
- * remembered in this browser; the pane's close button goes back to the old canvas.
+ * remembered in this browser; the pane's close button goes back to the old canvas. The app starts
+ * in full-window mode unless this browser chose the old canvas (closed the editor or unticked the
+ * menu item). ?sld=old opens the old canvas and ?sld=new side by side, without changing the choice.
  * In full-window mode the old toolbar row is hidden too (the pane's bar has zoom, undo, delete,
  * Simulate and Site) and the pane moves up into its space; its Copilot button moves to the pane.
  */
@@ -17,7 +19,8 @@
 const PANE_MIN = 260;
 const STORE_W = 'electrisim.sldView.width';
 const STORE_FULL = 'electrisim.sldView.full';
-const fullSaved = () => { try { return localStorage.getItem(STORE_FULL) === '1'; } catch (e) { return false; } };
+/** Full window unless this browser chose the old canvas ('0'): the default start. */
+const fullSaved = () => { try { return localStorage.getItem(STORE_FULL) !== '0'; } catch (e) { return true; } };
 const saveFull = (on) => { try { localStorage.setItem(STORE_FULL, on ? '1' : '0'); } catch (e) { /* storage blocked */ } };
 import { attachFlowResults } from './flowResults.js';   // also keeps the last load flow result from startup
 
@@ -54,6 +57,10 @@ const CSS = `
 .sldv-svg .ph-text{font-size:8px;text-anchor:middle;fill:#57606a;pointer-events:none}
 .sldv-svg text.lbl{font-size:9px;text-anchor:middle;fill:#1f2328;pointer-events:none}
 .sldv-svg text.lbl.free{text-anchor:middle}
+.sldv-svg .ctl{stroke-width:1.2}
+.sldv-svg .ctl-text{font-size:10px;font-weight:600;pointer-events:none}
+.sldv-svg text.annot{pointer-events:none;font-family:Inter,'Segoe UI',Roboto,Arial,sans-serif}
+.sldv-svg .annot-box{stroke-width:1}
 .sldv-svg .tag rect{fill:rgba(255,255,255,.92);stroke:#d0d7de;stroke-width:.6}
 .sldv-svg .tag text{fill:#24292f;pointer-events:none;font-variant-numeric:tabular-nums}
 .sldv-svg .tag tspan.head{font-weight:600}
@@ -624,8 +631,10 @@ function install() {
     window.openSldView = openSldView;
     window.closeSldView = closeSldView;
     window.setSldFull = setFull;
-    if (fullSaved()) setTimeout(() => setFull(true), 500);
-    else if (/[?&]sld=new\b/.test(location.search)) setTimeout(openSldView, 500);
+    const q = location.search;
+    if (/[?&]sld=old\b/.test(q)) return;                                  // the old canvas, once
+    if (/[?&]sld=new\b/.test(q)) setTimeout(openSldView, 500);            // side by side, once
+    else if (fullSaved()) setTimeout(() => { if (!pane) { setFull(true); } }, 500);
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install);

@@ -15,6 +15,7 @@ import { portsFor, portPoint, busPort, busPortInLine, checkConnection } from './
 import { createElement, connectEnds, runAction, pasteAt, deleteSelection } from './authoring.js';
 import { routeMode, autoWiresOf, wiresForRouteCommand, routeWires, dragSegment, storeRoute } from './router.js';
 import { guideSession, snapToGuides, flipSelection, alignSelection, distributeSelection } from './editTools.js';
+import { CONTROLS, drawControl, drawAnnotation, editAnnotation } from './annot.js';
 
 const PORT_R = 4;          // port dot radius, screen pixels
 const PORT_SNAP = 14;      // how near (screen pixels) the pointer must come to a port
@@ -258,7 +259,15 @@ export class SldView {
             const href = symbolHref(item);
             body = `<rect class="hit" x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${f1(h)}"/>`;
             const sym = href ? this.useSymbol(href) : null;
-            if (sym) {
+            if (!href && CONTROLS[item.type]) {
+                let label = '';
+                try { label = this.graph.convertValueToString(item.cell); } catch (e) { label = ''; }
+                // some controllers keep their name in a child label cell: show it in the box instead
+                if (!label) label = (item.children.find((c) => c.kind === 'label' && c.visible && c.text) || {}).text || '';
+                body += drawControl(item, label);
+            } else if (!href && !item.type) {
+                body += drawAnnotation(item);
+            } else if (sym) {
                 body += `<use class="sym" href="#${sym}" x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${f1(h)}"/>`
                     + `<rect class="box" x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${f1(h)}"/>`;
             } else if (href) {
@@ -275,6 +284,7 @@ export class SldView {
         for (const c of item.children) {
             if (c.kind === 'fault') { if (c.visible) kids += faultMark(c); continue; }
             if (!c.visible || !c.text) continue;
+            if (c.kind === 'label' && CONTROLS[item.type]) continue;   // drawn in the controller's box
             if (c.kind === 'result') kids += this.resultTag(c);
             else kids += this.textBlock(c.text, c.x + (c.w || 0) / 2, c.y + (c.h ? c.h / 2 - 6 : -2), 'lbl');
         }
@@ -665,7 +675,8 @@ export class SldView {
             const cell = this.cellOf(ev.target) || recent;
             if (!cell) { this.fit(); return; }
             this.graph.setSelectionCell(cell);
-            this.ui.showDataDialog(cell);
+            if (!/(?:^|;)\s*shapeELXXX=/.test(String(cell.style || '')) && this.model.isVertex(cell)) editAnnotation(this, cell);
+            else this.ui.showDataDialog(cell);
         });
 
         svg.addEventListener('keyup', (ev) => { if (ev.key === ' ') { this._space = false; svg.style.cursor = ''; } });
