@@ -36,7 +36,7 @@
         <mxCell id="e_hv_mv" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;shapeELXXX=NotEditableLine" edge="1" parent="1" source="hvTrafo" target="mvBus">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <object label="Aux_Load" id="aux" name="Aux_Load" p_mw="0.5" q_mvar="0.1" sn_mva="1" bessPlantRole="aux" const_z_percent="0" const_i_percent="0" scaling="1" type="Wye">
+        <object label="Aux_Load" id="aux" name="Aux_Load" p_mw="0.5" q_mvar="0.1" sn_mva="1" bessPlantRole="aux" const_z_percent="0" const_i_percent="0" scaling="1" type="Wye" spectrum="none">
           <mxCell style="pointerEvents=1;verticalLabelPosition=bottom;shadow=0;dashed=0;align=center;html=1;verticalAlign=top;aspect=fixed;imageAspect=1;fillColor=none;strokeColor=none;shape=image;image=images/electrical/sym-load.svg;shapeELXXX=Load" vertex="1" parent="1">
             <mxGeometry x="504" y="293" width="44" height="56" as="geometry"/>
           </mxCell>
