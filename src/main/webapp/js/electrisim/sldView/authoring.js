@@ -7,7 +7,7 @@
  * elements a drop or a connection there would make.
  */
 
-import { refsTo } from './subDiagrams.js';
+import { refsTo, clearSubRoute } from './subDiagrams.js';
 import { checkConnection } from './ports.js';
 import { routeEdge } from './router.js';
 import { placeBay } from './bays.js';
@@ -112,8 +112,23 @@ export function deleteSelection(view) {
     const cells = graph.getDeletableCells(graph.getSelectionCells().map((c) => view.topLevel(c)));
     if (!cells.length) return;
     graph.escape && graph.escape();
-    // in a sub-diagram the selection is its references: deleting them only takes the elements off it
-    const refs = view.source.sub ? [] : refsTo(view.model, cells);
+    // in a sub-diagram the selection is its references: deleting them only takes the elements off it,
+    // and Delete on a wire there only resets its route (the network wire stays)
+    if (view.source.sub) {
+        const wires = cells.filter((c) => view.model.isEdge(c));
+        const refCells = cells.filter((c) => view.model.getParent(c) === view.source.layer);
+        view.model.beginUpdate();
+        try {
+            let reset = 0;
+            for (const w of wires) if (clearSubRoute(view.model, view.source.layer, w)) reset++;
+            if (refCells.length) graph.deleteCells(refCells, true);
+            if (wires.length && !refCells.length) view.notice(reset ? 'Wire route reset to automatic in this diagram' : 'Wires are removed in Diagram 1; here Delete only resets a wire\'s route');
+        } finally {
+            view.model.endUpdate();
+        }
+        return;
+    }
+    const refs = refsTo(view.model, cells);
     view.model.beginUpdate();
     try {
         graph.deleteCells(cells, true);
