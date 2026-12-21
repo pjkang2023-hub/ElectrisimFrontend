@@ -95,7 +95,7 @@ export function installEditorMenus(ui, getPane) {
         add(menu, parent, 'Find Element…', () => { const f = pane.el.querySelector('.sldv-find'); if (f) { f.focus(); f.select(); } }, { key: 'Ctrl+F', tip: 'Find an element by name and centre it' });
         menu.addSeparator(parent);
         add(menu, parent, 'Select All', () => {
-            if (sub) graph.setSelectionCells(view.model.getChildren(view.source.layer) || []);
+            if (sub) graph.setSelectionCells((view.model.getChildren(view.source.layer) || []).filter((c) => view.model.isVertex(c)));
             else ui.actions.get('selectAll').funct();
         }, { key: 'Ctrl+A' });
         add(menu, parent, 'Select None', () => graph.clearSelection(), { key: 'Esc', enabled: sel });

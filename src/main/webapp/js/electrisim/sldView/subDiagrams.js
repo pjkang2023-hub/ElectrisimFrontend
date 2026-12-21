@@ -10,17 +10,35 @@
  *   - each network wire whose two ends are both shown, routed square between them.
  * Moving, rotating or deleting in a sub-diagram changes only its references; data windows open the
  * network cell, so every diagram updates. Deleting a network cell removes its references everywhere.
+ *
+ * Off-page connectors (SLD plan phase 4, 21 Dec 2026): a network wire with only one end shown is drawn as a
+ * short stub ending in a connector flag, labelled with the far element and the diagram it is shown in
+ * (another sub-diagram that has it, else Diagram 1). They are drawn, not stored: the network stays one, so
+ * the studies see nothing new. Double-clicking a connector opens that diagram on the far element.
+ *
+ * Wire routes (21 Dec 2026): a wire's segments can be dragged in a sub-diagram as in Diagram 1. The route is
+ * kept in the diagram's layer as a graphics-only cell, `sldWire=<network edge id>`, holding the bends, so
+ * the network wire (and Diagram 1) is untouched. Its ends follow the elements; Delete resets it to automatic.
  */
 
 import { PrimaryDiagramSource, shapeOf, styleMap } from './diagramSource.js';
-import { findRoute } from './router.js';
+import { findRoute, simplify } from './router.js';
 
 const DIAG_RE = /(?:^|;)\s*sldDiagram=([^;]*)/;
 const REF_RE = /(?:^|;)\s*sldRef=([^;]*)/;
+const WIRE_RE = /(?:^|;)\s*sldWire=([^;]*)/;
 const decode = (s) => { try { return decodeURIComponent(s); } catch (e) { return s; } };
 
 export const isDiagramLayer = (cell) => !!cell && DIAG_RE.test(String(cell.style || ''));
+export const routeOf = (cell) => { const m = WIRE_RE.exec(String(cell && cell.style || '')); return m ? m[1].trim() : null; };
 export const refId = (cell) => { const m = REF_RE.exec(String(cell && cell.style || '')); return m ? m[1].trim() : null; };
+/** An element's name: its name attribute, else its label, else its type. */
+export function elementName(graph, cell) {
+    const v = cell && cell.value;
+    let n = v && typeof v === 'object' && v.getAttribute ? (v.getAttribute('name') || '') : '';
+    if (!n) { try { n = graph.convertValueToString(cell) || ''; } catch (e) { n = ''; } }
+    return String(n).trim() || shapeOf(cell) || 'element';
+}
 export const diagramName = (layer) => { const m = DIAG_RE.exec(String(layer && layer.style || '')); return m ? decode(m[1]) : ''; };
 
 /** The extra diagrams of the file, in order. */
@@ -98,6 +116,43 @@ export function renameDiagram(model, layer, name) {
     }
 }
 
+/** The stored route cell of a network wire in a diagram, or null. */
+export function routeCell(model, layer, edgeId) {
+    return (model.getChildren(layer) || []).find((c) => routeOf(c) === edgeId) || null;
+}
+
+/** Keep a wire's route in a diagram (call inside an update): pts are the whole route, ends included. */
+export function storeSubRoute(model, layer, edge, pts) {
+    const g = new mxGeometry(0, 0, 0, 0);
+    g.points = pts.map((p) => new mxPoint(p.x, p.y));
+    const have = routeCell(model, layer, edge.id);
+    if (have) { model.setGeometry(have, g); return have; }
+    const c = new mxCell('', g, 'sldWire=' + edge.id + ';');
+    model.add(layer, c);
+    return c;
+}
+
+/** Back to the automatic route (call inside an update). Returns true when there was one. */
+export function clearSubRoute(model, layer, edge) {
+    const have = routeCell(model, layer, edge.id);
+    if (have) model.remove(have);
+    return !!have;
+}
+
+/** Move stored routes whose two ends both move by (dx, dy) (call inside an update). */
+export function shiftSubRoutes(model, layer, movingNetIds, dx, dy) {
+    for (const c of model.getChildren(layer) || []) {
+        const id = routeOf(c), e = id && model.getCell(id);
+        if (!e || !c.geometry || !c.geometry.points) continue;
+        const top = (x) => { while (x && model.isVertex(model.getParent(x))) x = model.getParent(x); return x; };
+        const s = top(model.getTerminal(e, true)), t = top(model.getTerminal(e, false));
+        if (!s || !t || !movingNetIds.has(s.id) || !movingNetIds.has(t.id)) continue;
+        const g = c.geometry.clone();
+        g.points = g.points.map((p) => new mxPoint(p.x + dx, p.y + dy));
+        model.setGeometry(c, g);
+    }
+}
+
 export function deleteDiagram(model, layer) {
     model.beginUpdate();
     try { model.remove(layer); } finally { model.endUpdate(); }
@@ -129,9 +184,12 @@ export class SubDiagramSource extends PrimaryDiagramSource {
     invalidate() {
         super.invalidate();
         this._refOf = new Map();
+        this._routeOf = new Map();
         for (const r of this.model.getChildren(this.layer) || []) {
             const id = refId(r);
             if (id && this.model.getCell(id)) this._refOf.set(id, r);
+            const w = routeOf(r);
+            if (w && r.geometry && r.geometry.points && r.geometry.points.length >= 2) this._routeOf.set(w, r.geometry.points);
         }
     }
 
@@ -170,16 +228,23 @@ export class SubDiagramSource extends PrimaryDiagramSource {
         }
         // wires between two shown elements, routed square around the others
         const boxes = [...this._refOf.keys()].map((id) => this.bounds(this.model.getCell(id)));
-        const seen = new Set();
+        const seen = new Set(), offs = [], used = [];
         for (const net of shown) {
             for (const e of this.model.getEdges(net) || []) {
                 if (seen.has(e.id) || !this.model.isVisible(e)) continue;
                 seen.add(e.id);
                 const s = this.top(this.model.getTerminal(e, true)), t = this.top(this.model.getTerminal(e, false));
-                if (!s || !t || !shown.has(s) || !shown.has(t) || shapeOf(e) === 'Result') continue;
-                const w = this.subWire(e, s, t, boxes);
-                if (w) yield w;
+                if (!s || !t || shapeOf(e) === 'Result') continue;
+                if (shown.has(s) && shown.has(t)) {
+                    const w = this.subWire(e, s, t, boxes);
+                    if (w) { used.push(w.points[0], w.points[w.points.length - 1]); yield w; }
+                } else offs.push([e, shown.has(s) ? s : t, shown.has(s) ? t : s, shown.has(s)]);
             }
+        }
+        // off-page connectors last, each slid clear of the wires already there
+        for (const [e, here, far, src] of offs) {
+            const o = this.offPage(e, here, far, src, used);
+            if (o) { used.push(o.points[0]); yield o; }
         }
     }
 
@@ -198,6 +263,11 @@ export class SubDiagramSource extends PrimaryDiagramSource {
         const a = this.terminalPoint(proxy(s), st, 'exit', ct), z = this.terminalPoint(proxy(t), st, 'entry', cs);
         if (!a || !z) return null;
         const da = this.leave(s, a, z), dz = this.leave(t, z, a);
+        const kept = this._routeOf && this._routeOf.get(edge.id);
+        if (kept) {
+            const points = fitRoute(kept, a, z);
+            return { kind: 'wire', id: 'sub:' + edge.id, cell: edge, type: shapeOf(edge), points, style: st, children: this.wireChildren(edge, points), kept: true };
+        }
         const bs = this.bounds(s), bt = this.bounds(t);
         const obs = boxes.filter((b) => b && b !== bs && b !== bt && b.w && b.h).map((b) => ({ x0: b.x, y0: b.y, x1: b.x + b.w, y1: b.y + b.h }));
         let points;
@@ -209,6 +279,50 @@ export class SubDiagramSource extends PrimaryDiagramSource {
         return { kind: 'wire', id: 'sub:' + edge.id, cell: edge, type: shapeOf(edge), points, style: st, children: this.wireChildren(edge, points) };
     }
 
+    /** Where a far element is shown: another sub-diagram that has it, else Diagram 1 (layer null). */
+    whereShown(cell) {
+        for (const layer of listDiagrams(this.model)) {
+            if (layer === this.layer) continue;
+            const ref = (this.model.getChildren(layer) || []).find((r) => refId(r) === cell.id);
+            if (ref) return { layer, ref, name: diagramName(layer) || 'Diagram' };
+        }
+        return { layer: null, ref: null, name: 'Diagram 1' };
+    }
+
+    /** A wire leaving this diagram: a stub from the shown terminal to an off-page connector. */
+    offPage(edge, here, far, hereIsSource, used = []) {
+        const st = styleMap(edge.style);
+        const ref = this._refOf.get(here.id);
+        const proxy = { id: here.id, style: Object.entries(this.shownStyle(here, ref)).map(([k, v]) => `${k}=${v}`).join(';') };
+        const c = this.centre(here);
+        if (!c) return null;
+        // toward the far element where Diagram 1 has it (references start where Diagram 1 has them)
+        const fb = super.bounds(far);
+        const toward = fb ? { x: fb.x + fb.w / 2, y: fb.y + fb.h / 2 } : { x: c.x, y: c.y + 400 };
+        if (Math.abs(toward.y - c.y) < 1) toward.y = c.y + 400;
+        let a = this.terminalPoint(proxy, st, hereIsSource ? 'exit' : 'entry', toward);
+        if (!a) return null;
+        const b0 = this.bounds(here), isBus = ['Bus', 'DC Bus'].includes(shapeOf(here)) || styleMap(here.style).shape === 'line';
+        const clash = (p) => used.some((u) => Math.abs(u.x - p.x) < 14 && Math.abs(u.y - p.y) < 14);
+        if (isBus && b0 && clash(a)) {
+            // slide along the bus, nearest free place first
+            for (let k = 1; k < 40; k++) {
+                const x = a.x + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 16;
+                if (x < b0.x + 4 || x > b0.x + b0.w - 4) continue;
+                if (!clash({ x, y: a.y })) { a = { x, y: a.y }; break; }
+            }
+        }
+        const d = this.leave(here, a, toward.y === a.y ? { x: a.x, y: a.y + 400 } : toward);
+        const len = 36;
+        const b = { x: a.x + d.x * len, y: a.y + d.y * len };
+        const name = elementName(this.graph, far);
+        const where = this.whereShown(far);
+        return {
+            kind: 'wire', id: 'off:' + edge.id, cell: edge, type: shapeOf(edge), points: [a, b], style: st, children: [],
+            offpage: { x: b.x, y: b.y, dx: d.x, dy: d.y, label: `${name}\n\u2192 ${where.name}`, far: far.id, layer: where.layer ? where.layer.id : null, ref: where.ref ? where.ref.id : null },
+        };
+    }
+
     /** Direction a wire leaves an element's terminal: away from its centre, or across a bus toward the other end. */
     leave(cell, p, other) {
         const t = shapeOf(cell);
@@ -218,4 +332,21 @@ export class SubDiagramSource extends PrimaryDiagramSource {
         if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return { x: 0, y: other.y < p.y ? -1 : 1 };
         return Math.abs(dy) >= Math.abs(dx) ? { x: 0, y: Math.sign(dy) } : { x: Math.sign(dx), y: 0 };
     }
+}
+
+/** A kept route with its ends moved to where the terminals are now, its first and last legs kept square. */
+function fitRoute(kept, a, z) {
+    const p = kept.map((q) => ({ x: q.x, y: q.y }));
+    const fix = (end, nb, to) => {
+        if (p.length === 2) return;
+        if (Math.abs(p[end].x - p[nb].x) < 0.5) p[nb].x = to.x; else p[nb].y = to.y;
+        p[end] = { x: to.x, y: to.y };
+    };
+    if (p.length === 2) {
+        if (Math.abs(a.x - z.x) < 0.5 || Math.abs(a.y - z.y) < 0.5) return [a, z];
+        return [a, { x: a.x, y: z.y }, z];
+    }
+    fix(0, 1, a);
+    fix(p.length - 1, p.length - 2, z);
+    return simplify(p);
 }

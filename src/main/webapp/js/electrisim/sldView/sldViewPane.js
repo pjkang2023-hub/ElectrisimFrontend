@@ -74,6 +74,9 @@ const CSS = `
 .sldv-svg text.annot{pointer-events:none;font-family:Inter,'Segoe UI',Roboto,Arial,sans-serif}
 .sldv-svg .annot-box{stroke-width:1}
 .sldv-svg .tag rect{fill:rgba(255,255,255,.92);stroke:#d0d7de;stroke-width:.6}
+.sldv-svg .opc-flag{fill:#fff;stroke-width:1.4;cursor:pointer;pointer-events:all}
+.sldv-svg .opc-flag:hover{fill:#ddf4ff}
+.sldv-svg .opc-lbl{fill:#0969da;font-style:italic}
 .sldv-svg .tag text{fill:#24292f;pointer-events:none;font-variant-numeric:tabular-nums}
 .sldv-svg .tag tspan.head{font-weight:600}
 .sldv-svg .sel-box{fill:none;stroke:#0969da;stroke-width:1.5;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;pointer-events:none}
@@ -371,7 +374,7 @@ function toggleDiagramMenu(ui, pane, view, btn) {
     const tick = (on) => `<span class="tick">${on ? '✓' : ''}</span>`;
     let h = '<div class="hd">Diagrams</div>'
         + `<button data-act="open" data-i="-1">${tick(!cur)}Diagram 1 <span style="color:#57606a">(the network)</span></button>`
-        + list.map((l, i) => `<button data-act="open" data-i="${i}">${tick(l === cur)}${esc(subs.diagramName(l))} <span style="color:#57606a">(${(view.model.getChildren(l) || []).length})</span></button>`).join('')
+        + list.map((l, i) => `<button data-act="open" data-i="${i}">${tick(l === cur)}${esc(subs.diagramName(l))} <span style="color:#57606a">(${(view.model.getChildren(l) || []).filter((c) => subs.refId(c)).length})</span></button>`).join('')
         + '<hr><button data-act="new"><span class="tick"></span>New diagram from the selection…</button>';
     const others = list.filter((l) => l !== cur);
     if (others.length) h += others.map((l) => `<button data-act="add" data-i="${list.indexOf(l)}"><span class="tick"></span>Show the selection in "${esc(subs.diagramName(l))}"</button>`).join('');
@@ -977,6 +980,7 @@ function install() {
     window.openSldView = openSldView;
     window.closeSldView = closeSldView;
     window.setSldFull = setFull;
+    window.getSldView = () => (pane ? pane.view : null);   // for tests and the console
     const q = location.search;
     if (/[?&]sld=old\b/.test(q)) return;                                  // the old canvas, once
     if (/[?&]sld=new\b/.test(q)) setTimeout(openSldView, 500);            // side by side, once

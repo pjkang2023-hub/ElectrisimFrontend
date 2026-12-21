@@ -15,7 +15,7 @@ import { portsFor, portPoint, busPort, busPortInLine, checkConnection } from './
 import { placeTexts } from './declutter.js';
 import { decorateWires } from './wireDecor.js';
 import { readSymbolSet, symbolFile } from './symbolSet.js';
-import { netCellOf } from './subDiagrams.js';
+import { netCellOf, SubDiagramSource, elementName, storeSubRoute, shiftSubRoutes } from './subDiagrams.js';
 import { computeTopology, paintTopology } from './topology.js';
 import { createElement, connectEnds, runAction, pasteAt, deleteSelection } from './authoring.js';
 import { routeMode, autoWiresOf, wiresForRouteCommand, routeWires, dragSegment, storeRoute } from './router.js';
@@ -214,6 +214,7 @@ export class SldView {
             for (const c of item.children || []) {
                 x0 = Math.min(x0, c.x - 60); y0 = Math.min(y0, c.y - 40); x1 = Math.max(x1, c.x + 60); y1 = Math.max(y1, c.y + 40);
             }
+            if (item.offpage) { const o = item.offpage; x0 = Math.min(x0, o.x - 70); y0 = Math.min(y0, o.y - 40); x1 = Math.max(x1, o.x + 70); y1 = Math.max(y1, o.y + 40); }
             return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
         }
         let x0 = item.x, y0 = item.y, x1 = item.x + item.w, y1 = item.y + item.h;
@@ -242,6 +243,7 @@ export class SldView {
                 if (!c.visible || !c.text) continue;
                 kids += c.kind === 'result' ? this.resultTag(c) : this.textBlock(c.text, c.x, c.y - 6, 'lbl');
             }
+            if (item.offpage) kids += this.offPageMark(item.offpage, stroke);
             return `<g class="sldv-item sldv-wire" data-id="${esc(item.id)}"><path class="hit" d="${d}"/>`
                 + `<path class="ink" d="${d}" stroke="${esc(stroke)}" stroke-width="${w}"${dash}/>${kids}</g>`;
         }
@@ -300,6 +302,31 @@ export class SldView {
             } else kids += this.textBlock(c.text, c.x + (c.w || 0) / 2, c.y + (c.h ? c.h / 2 - 6 : -2), 'lbl');
         }
         return `<g class="sldv-item sldv-el" data-id="${esc(item.id)}" data-type="${esc(item.type)}"><g${tfa}>${body}</g>${kids}</g>`;
+    }
+
+    /** Off-page connector: a flag at the stub's end pointing away, with the far element and its diagram. */
+    offPageMark(o, stroke) {
+        const ang = Math.atan2(o.dy, o.dx) * 180 / Math.PI - 90;   // the flag is drawn pointing down (+y)
+        const flag = `<polygon class="opc-flag" points="-7,0 7,0 7,10 0,17 -7,10" stroke="${esc(stroke)}" transform="translate(${f1(o.x)} ${f1(o.y)}) rotate(${f1(ang)})"/>`;
+        const gap = 22, n = o.label.split('\n').length;
+        const tx = o.x + o.dx * gap, ty = o.y + o.dy * gap;
+        let text;
+        if (o.dx > 0) text = this.textBlock(o.label, tx, ty - n * 5, 'lbl opc-lbl', 'start');
+        else if (o.dx < 0) text = this.textBlock(o.label, tx, ty - n * 5, 'lbl opc-lbl', 'end');
+        else text = this.textBlock(o.label, tx, o.dy > 0 ? ty - 6 : ty - n * 10 - 2, 'lbl opc-lbl');
+        return `<g class="opc" data-off="1">${flag}${text}<title>Off-page connector. Double-click to open ${esc(o.label.split('\n')[1].slice(2))} at ${esc(o.label.split('\n')[0])}</title></g>`;
+    }
+
+    /** Open the diagram an off-page connector points to, on the far element. */
+    followOffPage(o) {
+        const layer = o.layer ? this.model.getCell(o.layer) : null;
+        const target = layer ? this.model.getCell(o.ref) : this.model.getCell(o.far);
+        if (!target) return;
+        this.setSource(layer ? new SubDiagramSource(this.graph, layer) : null);
+        this.graph.setSelectionCell(target);
+        this.reveal(target);
+        const msg = `Opened ${layer ? '"' + this.source.name + '"' : 'Diagram 1'} at ${elementName(this.graph, this.model.getCell(o.far))}`;
+        setTimeout(() => this.notice(msg), 0);   // after the selection status
     }
 
     textBlock(text, x, y, cls, anchor) {
@@ -619,7 +646,7 @@ export class SldView {
         this.selected = new Set(this.graph.getSelectionCells().map((c) => this.topLevel(c).id));
         let html = '';
         for (const id of this.selected) {
-            const n = this.nodes.get(id);
+            const n = this.nodes.get(id) || (this.source.sub ? this.nodes.get('sub:' + id) : null);
             if (!n) continue;
             if (n.item.kind === 'wire') {
                 const d = 'M' + n.item.points.map((p) => f1(p.x) + ' ' + f1(p.y)).join('L');
@@ -642,7 +669,9 @@ export class SldView {
     cellOf(target) {
         const g = target && target.closest && target.closest('.sldv-item');
         if (!g) return null;
-        const cell = this.model.getCell(g.getAttribute('data-id'));
+        const id = g.getAttribute('data-id');
+        // a sub-diagram's wire stands for its network wire (its route is the diagram's own)
+        const cell = this.model.getCell(this.source.sub && id.startsWith('sub:') ? id.slice(4) : id);
         return cell && !this.isLocked(cell) ? cell : null;
     }
 
@@ -690,7 +719,7 @@ export class SldView {
             if (portEl && this._hoverEnd) { this.startWire(ev, this._hoverEnd); return; }
             const handle = ev.target.closest && ev.target.closest('.handle');
             const cell = handle ? null : this.cellOf(ev.target);
-            this._down = { cell, t: performance.now() };   // dblclick lands on the svg (pointer capture)
+            this._down = { cell, t: performance.now(), opc: ev.target && ev.target.closest ? ev.target.closest('.opc') : null };   // dblclick lands on the svg (pointer capture)
             if (this.armed && ev.button === 0 && !cell) {
                 const entry = this.armed;
                 createElement(this, entry, this.toModel(ev));
@@ -738,7 +767,7 @@ export class SldView {
                     const d = Math.round((mode.horiz ? dy : dx) / this.scale / GRID) * GRID;
                     mode.d = d;
                     const pts = d ? dragSegment(mode.points, mode.index, d) : mode.points;
-                    const n = this.nodes.get(mode.cell.id);
+                    const n = this.nodes.get(mode.cell.id) || (this.source.sub ? this.nodes.get('sub:' + mode.cell.id) : null);
                     const path = 'M' + pts.map((p) => f1(p.x) + ' ' + f1(p.y)).join('L');
                     if (n) for (const pe of n.el.querySelectorAll('path')) pe.setAttribute('d', path);
                 } else {
@@ -794,7 +823,11 @@ export class SldView {
                 if (mode.kind === 'segment') {
                     if (mode.d) {
                         this.model.beginUpdate();
-                        try { storeRoute(this, mode.cell, dragSegment(mode.points, mode.index, mode.d), 'manual'); }
+                        try {
+                            const pts = dragSegment(mode.points, mode.index, mode.d);
+                            if (this.source.sub) storeSubRoute(this.model, this.source.layer, mode.cell, pts);
+                            else storeRoute(this, mode.cell, pts, 'manual');
+                        }
                         finally { this.model.endUpdate(); }
                     }
                     this.redraw([mode.cell]);
@@ -815,6 +848,10 @@ export class SldView {
         });
 
         svg.addEventListener('dblclick', (ev) => {
+            const opc = (ev.target && ev.target.closest && ev.target.closest('.opc'))
+                || (this._down && performance.now() - this._down.t < 800 ? this._down.opc : null);
+            const offNode = opc && this.nodes.get(opc.closest('.sldv-item').getAttribute('data-id'));
+            if (offNode && offNode.item.offpage) { this.followOffPage(offNode.item.offpage); return; }
             const recent = this._down && performance.now() - this._down.t < 800 ? this._down.cell : null;
             const cell = this.cellOf(ev.target) || recent;
             if (!cell) { this.fit(); return; }
@@ -839,7 +876,7 @@ export class SldView {
             else if (mod && (k === 'v' || k === 'd' || k === 'x') && this.subOnly('Copy and paste elements')) ev.preventDefault();
             else if (mod && k === 'v') { ev.preventDefault(); pasteAt(this, this.pointer); }
             else if (mod && k === 'd') act('duplicate');
-            else if (mod && k === 'a' && this.source.sub) { ev.preventDefault(); this.graph.setSelectionCells(this.model.getChildren(this.source.layer) || []); }
+            else if (mod && k === 'a' && this.source.sub) { ev.preventDefault(); this.graph.setSelectionCells((this.model.getChildren(this.source.layer) || []).filter((c) => this.model.isVertex(c))); }
             else if (mod && k === 'a') act('selectAll');
             else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); deleteSelection(this); }
             else if (!mod && k === 'r') { ev.preventDefault(); this.rotateSelection(ev.shiftKey ? -90 : 90); }
@@ -1098,6 +1135,17 @@ export class SldView {
     // ---------- edits, all through the model ----------
 
     moveCells(cells, dx, dy) {
+        if (this.source.sub) {
+            // a sub-diagram moves its references only; kept routes between two moving ones move with them
+            const refs = cells.filter((c) => this.model.isVertex(c) && this.model.getParent(c) === this.source.layer);
+            if (!refs.length) return;
+            this.model.beginUpdate();
+            try {
+                for (const c of refs) { const ng = c.geometry.clone(); ng.translate(dx, dy); this.model.setGeometry(c, ng); }
+                shiftSubRoutes(this.model, this.source.layer, new Set(refs.map((c) => netCellOf(this.model, c).id)), dx, dy);
+            } finally { this.model.endUpdate(); }
+            return;
+        }
         const vertices = cells.filter((c) => this.model.isVertex(c));
         const moving = new Set(vertices);
         this.model.beginUpdate();
@@ -1163,7 +1211,7 @@ export class SldView {
     segmentAt(cell, p) {
         if (!this.model.isEdge(cell) || /shapeELXXX=Result/.test(String(cell.style || ''))) return null;
         if (!this.model.getTerminal(cell, true) || !this.model.getTerminal(cell, false)) return null;
-        const n = this.nodes.get(cell.id);
+        const n = this.nodes.get(cell.id) || (this.source.sub ? this.nodes.get('sub:' + cell.id) : null);
         const pts = n && n.item && n.item.points;
         if (!pts || pts.length < 2) return null;
         let best = null;
