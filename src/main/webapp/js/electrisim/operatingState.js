@@ -482,7 +482,8 @@ function install(ui) {
     ui.actions.addAction('applySiteProtection', () => siteProtectionDialog(ui));
     // The studies' menu (the toolbar's Insert button lists Load Flow, Short Circuit, ...): the state first, as
     // every study below it runs in it.
-    const menu = ui.menus.get('insert');
+    // With studyMenu.js loaded these four sit in the toolbar's Site menu instead: they are not studies.
+    const menu = typeof window.electrisimBuildSiteMenu === 'function' ? null : ui.menus.get('insert');
     if (menu && typeof menu.funct === 'function') {
         const funct = menu.funct;
         menu.funct = function (m, parent) {
