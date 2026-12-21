@@ -37,6 +37,28 @@ function nameOf(cell, type) {
     return type || 'element';
 }
 
+/**
+ * Why a two-winding transformer's vector group and shift_degree disagree, or null.
+ * With a clock number (Dyn5, YNd11) the shift must be clock x 30 degrees; without one, a delta-wye group
+ * shifts an odd multiple of 30 degrees and a wye-wye or delta-delta one an even multiple (a phase shifter
+ * on YNyn may have any shift).
+ */
+export function shiftMismatch(group, shift) {
+    const m = /^\s*([YDZ])N?([ydz])n?(\d{1,2})?\s*$/i.exec(String(group || ''));
+    const s = parseFloat(shift);
+    if (!m || !Number.isFinite(s)) return null;
+    const off = (a, b) => { const d = Math.abs((((a - b) % 360) + 360) % 360); return Math.min(d, 360 - d); };
+    if (m[3] !== undefined) {
+        const want = (parseInt(m[3], 10) * 30) % 360;
+        return off(s, want) > 0.5 ? `vector group ${group} means ${want} degrees but shift_degree is ${s}` : null;
+    }
+    const hv = m[1].toUpperCase(), lv = m[2].toUpperCase();
+    if (hv === 'Z' || lv === 'Z' || hv === lv) return null;
+    const odd = Math.abs(off(s, 30) % 60) <= 0.5 || Math.abs(60 - (off(s, 30) % 60)) <= 0.5;
+    return odd ? null : `${group} (delta-wye) shifts an odd multiple of 30 degrees but shift_degree is ${s}; `
+        + 'OpenDSS uses 30 and pandapower the shift. Use YNyn if the windings shift nothing, or set the shift';
+}
+
 /** The problems in the diagram: [{ level: 'error'|'warn', kind, text, cells: [cell, ...] }]. */
 export function runChecks(view) {
     const model = view.model;
@@ -86,6 +108,14 @@ export function runChecks(view) {
             issues.push({ level: 'error', kind: 'voltage', cells: [e, a, b],
                 text: `${nameOf(e, typeOf(e))} joins ${nameOf(a, 'Bus')} (${va} kV) and ${nameOf(b, 'Bus')} (${vb} kV): use a transformer` });
         }
+    }
+
+    // A transformer whose vector group and phase shift disagree: pandapower uses shift_degree, OpenDSS the
+    // windings (30 degrees per delta-wye), so the two tools solve different networks (case300: 0.18 pu).
+    for (const c of vertices) {
+        if (typeOf(c) !== 'Transformer') continue;
+        const why = shiftMismatch(attr(c, 'vector_group'), attr(c, 'shift_degree'));
+        if (why) issues.push({ level: 'warn', kind: 'shift', cells: [c], text: `${nameOf(c, 'Transformer')}: ${why}` });
     }
 
     // Islands (open switches separate them) with buses and no source.

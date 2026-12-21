@@ -2969,6 +2969,9 @@ function collectNetworkDataStructured(graph) {
                         step_max: 'step_max',
                         step_pos: 'step_pos',
                         step_phase_shifter: 'step_phase_shifter',
+                        // Losses (pandapower loss_factor = P/Q) and rated voltage, for OpenDSS
+                        loss_factor: { name: 'loss_factor', optional: true },
+                        vn_kv: { name: 'vn_kv', optional: true },
                         in_service: { name: 'in_service', optional: true }
                     });
 
@@ -2997,6 +3000,11 @@ function collectNetworkDataStructured(graph) {
                         step_phase_shifter: capParams.step_phase_shifter || false,
                         in_service: capInService
                     };
+                    // Sent only when the drawing has them, so older drawings give the same request.
+                    const capLoss = parseFloat(capParams.loss_factor);
+                    if (Number.isFinite(capLoss) && capLoss > 0) cellData.loss_factor = capLoss;
+                    const capKv = parseFloat(capParams.vn_kv);
+                    if (Number.isFinite(capKv) && capKv > 0) cellData.vn_kv = capKv;
                     
                     // Validate bus connection
                     if (cellData.bus) {
