@@ -265,7 +265,7 @@ export const defaultStaticGeneratorData = {
     type: 'wye',
     k: 0.0,
     rx: 0.0,
-    generator_type: 'async',
+    generator_type: 'current_source',   // 'async' needs lrc_pu; with 0 the short circuit fails
     lrc_pu: 0.0,
     max_ik_ka: 0.0,
     kappa: 0.0,

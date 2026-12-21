@@ -64,14 +64,14 @@ export function configureExternalGridAttributes(grafka, vertex, options = {}) {
 
     //Short-circuit 
     g.setAttribute("Short_circuit_parameters", "");
-    g.setAttribute("s_sc_max_mva", options.s_sc_max_mva != null ? String(options.s_sc_max_mva) : "1000000.0");    
-    g.setAttribute("s_sc_min_mva", options.s_sc_min_mva != null ? String(options.s_sc_min_mva) : "0");
-    g.setAttribute("rx_max", options.rx_max != null ? String(options.rx_max) : "0");
-    g.setAttribute("rx_min", options.rx_min != null ? String(options.rx_min) : "0");
-    g.setAttribute("r0x0_max", options.r0x0_max != null ? String(options.r0x0_max) : "0");
-    g.setAttribute("x0x_max", options.x0x_max != null ? String(options.x0x_max) : "0");
-    g.setAttribute("r0x0_min", options.r0x0_min != null ? String(options.r0x0_min) : (options.r0x0_max != null ? String(options.r0x0_max) : "0"));
-    g.setAttribute("x0x_min", options.x0x_min != null ? String(options.x0x_min) : (options.x0x_max != null ? String(options.x0x_max) : "0"));
+    g.setAttribute("s_sc_max_mva", options.s_sc_max_mva != null ? String(options.s_sc_max_mva) : "5000");    
+    g.setAttribute("s_sc_min_mva", options.s_sc_min_mva != null ? String(options.s_sc_min_mva) : "3000");
+    g.setAttribute("rx_max", options.rx_max != null ? String(options.rx_max) : "0.1");
+    g.setAttribute("rx_min", options.rx_min != null ? String(options.rx_min) : "0.1");
+    g.setAttribute("r0x0_max", options.r0x0_max != null ? String(options.r0x0_max) : "0.1");
+    g.setAttribute("x0x_max", options.x0x_max != null ? String(options.x0x_max) : "1.0");
+    g.setAttribute("r0x0_min", options.r0x0_min != null ? String(options.r0x0_min) : (options.r0x0_max != null ? String(options.r0x0_max) : "0.1"));
+    g.setAttribute("x0x_min", options.x0x_min != null ? String(options.x0x_min) : (options.x0x_max != null ? String(options.x0x_max) : "1.0"));
 
     // Harmonic analysis parameters (OpenDSS Vsource)
     g.setAttribute("Harmonic_parameters", "");
@@ -251,7 +251,9 @@ export function configureStaticGeneratorAttributes(grafka, vertex, options = {})
     g.setAttribute("Short_circuit_parameters", "");
     g.setAttribute("k", options.k ||  "0");
     g.setAttribute("rx", options.rx ||  "0");
-    g.setAttribute("generator_type", options.generator_type ||  "async");
+    // pandapower's own default: an "async" machine needs its locked-rotor current (lrc_pu), and with the 0
+    // below its short-circuit impedance is NaN and the whole calculation fails
+    g.setAttribute("generator_type", options.generator_type ||  "current_source");
     g.setAttribute("lrc_pu", options.lrc_pu ||  "0.0");
     g.setAttribute("max_ik_ka", options.max_ik_ka ||  "0.0");
     g.setAttribute("kappa", options.kappa ||  "0.0");
