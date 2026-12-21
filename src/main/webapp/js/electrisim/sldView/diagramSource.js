@@ -110,7 +110,11 @@ export class PrimaryDiagramSource {
     item(cell) {
         if (!cell || !this.model.isVisible(cell)) return null;
         if (this.model.isEdge(cell)) return this.wire(cell);
-        if (this.model.isVertex(cell)) return this.element(cell);
+        if (this.model.isVertex(cell)) {
+            // the old canvas's flow-arrow cells: the view draws its own arrows (flowResults.js)
+            if (/(?:^|;)\s*shapeELXXX=FlowArrow(?:;|$)/.test(String(cell.style || ''))) return null;
+            return this.element(cell);
+        }
         return null;
     }
 
