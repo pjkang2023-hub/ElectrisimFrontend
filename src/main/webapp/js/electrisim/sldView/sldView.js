@@ -84,6 +84,14 @@ function symbolHref(item) {
     return name ? `images/electrical/sym-${name}.svg` : null;
 }
 
+/** The short-circuit study's fault-location marker (a red bolt), in its box (drawn 24 x 32). */
+function faultMark(c) {
+    const k = Math.min((c.w || 22) / 24, (c.h || 28) / 32);
+    return `<g class="fault" transform="translate(${f1(c.x)} ${f1(c.y)}) scale(${Math.round(k * 1000) / 1000})">`
+        + '<title>Fault location (short circuit)</title>'
+        + '<path fill="#DC2626" stroke="#7F1D1D" stroke-width="1.2" stroke-linejoin="round" d="M13.2 1.2L3.4 17.4h7.1L8.2 30.8 20.8 12.6h-7.3L15.8 1.2z"/></g>';
+}
+
 export class SldView {
     /**
      * @param {HTMLElement} host   element the view fills
@@ -265,6 +273,7 @@ export class SldView {
         }
         let kids = '';
         for (const c of item.children) {
+            if (c.kind === 'fault') { if (c.visible) kids += faultMark(c); continue; }
             if (!c.visible || !c.text) continue;
             if (c.kind === 'result') kids += this.resultTag(c);
             else kids += this.textBlock(c.text, c.x + (c.w || 0) / 2, c.y + (c.h ? c.h / 2 - 6 : -2), 'lbl');
