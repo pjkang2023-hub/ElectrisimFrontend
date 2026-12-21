@@ -186,8 +186,11 @@ const PAGE_TOOLS = {
         const r = await card('Tidy the drawing?', `<p>${esc(names[args.action] || args.action)}.</p>`, [['apply', 'Apply'], ['reject', 'Reject']]);
         if (r.choice !== 'apply') return rejected(r);
         if (typeof window.runSldLayout !== 'function') await import('./sldAutoLayout.js');
-        window.runSldLayout(editorUi(), args.action);
-        return { ok: true, content: `Done: ${names[args.action]}. The user can undo it with Edit > Undo.` };
+        const res = window.runSldLayout(editorUi(), args.action) || { ok: true };
+        if (res.cancelled) return { ok: false, content: 'The user cancelled the layout (a large page).' };
+        if (!res.ok) return { ok: false, content: 'The layout found no single-line network on this page (it needs buses and the elements connected to them).' };
+        if (res.moved === 0) return { ok: true, content: 'Nothing to do: every element is already on the grid.' };
+        return { ok: true, content: `Done: ${names[args.action]}${res.moved ? ` (${res.moved} element(s) moved)` : ''}. The user can undo it with Edit > Undo.` };
     },
 };
 
@@ -720,8 +723,10 @@ async function renderHelp(topic) {
     if (!helpCache) { try { helpCache = await (await fetch(api('/help'))).json(); } catch (e) { helpCache = null; } }
     const guide = helpCache ? helpCache.guide : [];
     const comps = helpCache ? helpCache.components : [];
+    const tuts = (helpCache && helpCache.tutorials) || [];
     const pages = [...guide.map((p) => ({ id: p.id, title: p.title, html: md(p.text.replace(/^[^\n]*\n/, '')) })),
         { id: 'studies', title: 'Study Guide', html: studies },
+        ...tuts.map((p) => ({ id: p.id, title: p.title, html: md(p.text.replace(/^# [^\n]*\n/, '')) })),
         ...comps.map((p) => ({ id: p.id, title: p.title, html: md(p.text) }))];
     if (topic) {
         const p = pages.find((x) => x.id === topic || x.title === topic);
@@ -736,6 +741,7 @@ async function renderHelp(topic) {
       <div class="ecp-help-list">
         <div class="ecp-muted">Guide</div>${guide.map((p) => `<a data-t="${esc(p.id)}">${esc(p.title)}</a>`).join('') || (helpCache ? '' : offline())}
         <div class="ecp-muted" style="margin-top:8px">Studies</div><a data-t="studies">Study Guide: which study to use</a>
+        ${tuts.length ? `<div class="ecp-muted" style="margin-top:8px">Tutorials</div>${tuts.map((p) => `<a data-t="${esc(p.id)}">${esc(p.title.replace(/^Tutorial: /, ''))}</a>`).join('')}` : ''}
         <div class="ecp-muted" style="margin-top:8px">Component Reference</div>${comps.map((p) => `<a data-t="${esc(p.id)}">${esc(p.title.replace(/ parameters$/, ''))}</a>`).join('')}
       </div>`;
     body().querySelectorAll('a[data-t]').forEach((a) => { a.onclick = () => renderHelp(a.dataset.t); });
