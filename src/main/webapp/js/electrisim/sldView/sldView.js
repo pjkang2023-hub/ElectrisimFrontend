@@ -11,6 +11,11 @@
 
 import { PrimaryDiagramSource } from './diagramSource.js';
 import { IEC_SYMBOLS } from '../sldStyle.js';
+import { portsFor, portPoint, busPort, busPortInLine, checkConnection } from './ports.js';
+import { createElement, connectEnds, runAction, pasteAt, deleteSelection } from './authoring.js';
+
+const PORT_R = 4;          // port dot radius, screen pixels
+const PORT_SNAP = 14;      // how near (screen pixels) the pointer must come to a port
 
 const SVG = 'http://www.w3.org/2000/svg';
 const TILE = 1000;
@@ -87,8 +92,14 @@ export class SldView {
         this.svg.innerHTML = '<defs><pattern id="sldv-grid" width="10" height="10" patternUnits="userSpaceOnUse">'
             + '<path d="M10 0H0V10" fill="none" stroke="#eef0f3" stroke-width="0.5"/></pattern></defs>'
             + '<g class="sldv-root"><rect class="sldv-gridbg" x="-100000" y="-100000" width="200000" height="200000" fill="url(#sldv-grid)"/>'
-            + '<g class="sldv-wires"></g><g class="sldv-elements"></g><g class="sldv-overlay"></g></g>';
+            + '<g class="sldv-wires"></g><g class="sldv-elements"></g><g class="sldv-overlay"></g><g class="sldv-ports"></g></g>';
         host.appendChild(this.svg);
+        this.portLayer = this.svg.querySelector('.sldv-ports');
+        this.tip = document.createElement('div');
+        this.tip.className = 'sldv-tip';
+        host.appendChild(this.tip);
+        this.armed = null;         // palette entry waiting for a click on the view
+        this.pointer = null;       // last pointer position over the view, diagram coordinates
         this.root = this.svg.querySelector('.sldv-root');
         this.wireLayer = this.svg.querySelector('.sldv-wires');
         this.elementLayer = this.svg.querySelector('.sldv-elements');
@@ -133,6 +144,7 @@ export class SldView {
         this.graph.getSelectionModel().removeListener(this._onSelection);
         if (this._ro) this._ro.disconnect();
         this.svg.remove();
+        this.tip.remove();
     }
 
     // ---------- drawing ----------
@@ -248,7 +260,8 @@ export class SldView {
 
     resultTag(c) {
         const lines = c.text.split('\n').filter((l) => l !== '');
-        if (!lines.length) return '';
+        // An empty result box (no study run yet) shows nothing here, not its prompt.
+        if (!lines.length || /^click simulate to generate results/i.test(lines[0].trim())) return '';
         const fs = Math.max(5, parseFloat(c.style.fontSize) || 7);
         const lh = fs * 1.3;
         const width = Math.max(...lines.map((l) => l.length)) * fs * 0.58 + 6;
@@ -477,12 +490,30 @@ export class SldView {
             }
         }, { passive: false });
 
+        // Hover: show the terminals of the element (or the point on the bus) under the pointer.
+        svg.addEventListener('pointermove', (ev) => {
+            this.pointer = this.toModel(ev);
+            if (ev.buttons || this._mode) return;
+            if (ev.target.closest && ev.target.closest('.port')) return;   // on a terminal dot: keep the dots
+            this.showPorts(this.cellOf(ev.target), ev);
+        });
+        svg.addEventListener('pointerleave', () => { if (!this._mode) this.showPorts(null); });
+
         svg.addEventListener('pointerdown', (ev) => {
             if (ev.button !== 0 && ev.button !== 1) return;
             svg.focus({ preventScroll: true });
+            this.hideTip();
+            const portEl = ev.button === 0 && ev.target.closest && ev.target.closest('.port');
+            if (portEl && this._hoverEnd) { this.startWire(ev, this._hoverEnd); return; }
             const handle = ev.target.closest && ev.target.closest('.handle');
             const cell = handle ? null : this.cellOf(ev.target);
             this._down = { cell, t: performance.now() };   // dblclick lands on the svg (pointer capture)
+            if (this.armed && ev.button === 0 && !cell) {
+                const entry = this.armed;
+                createElement(this, entry, this.toModel(ev));
+                if (!ev.shiftKey) this.disarm();
+                return;
+            }
             const start = { x: ev.clientX, y: ev.clientY, m: this.toModel(ev), tx: this.tx, ty: this.ty };
             let mode;
             if (handle) {
@@ -495,20 +526,29 @@ export class SldView {
                     this.graph.setSelectionCell(cell);
                 }
                 mode = { kind: 'move', cells: this.graph.getSelectionCells().map((c) => this.topLevel(c)) };
-            } else {
+            } else if (ev.button === 1 || this._space) {
                 mode = { kind: 'pan' };
+            } else {
+                mode = { kind: 'band', add: ev.shiftKey || ev.ctrlKey || ev.metaKey };
             }
+            this.showPorts(null);
             let moved = false;
             svg.setPointerCapture(ev.pointerId);
+            this._mode = mode;
             const onMove = (e) => {
                 const dx = e.clientX - start.x, dy = e.clientY - start.y;
                 if (!moved && Math.hypot(dx, dy) < 3) return;
                 moved = true;
                 if (mode.kind === 'pan') {
                     this.tx = start.tx + dx; this.ty = start.ty + dy; this.applyTransform();
+                } else if (mode.kind === 'band') {
+                    const m = this.toModel(e);
+                    const x = Math.min(m.x, start.m.x), y = Math.min(m.y, start.m.y);
+                    const w = Math.abs(m.x - start.m.x), h = Math.abs(m.y - start.m.y);
+                    mode.box = { x, y, w, h };
+                    this.portLayer.innerHTML = `<rect class="band" x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${f1(h)}"/>`;
                 } else {
                     const ddx = dx / this.scale, ddy = dy / this.scale;
-                    this.root.querySelectorAll('.drag-ghost').forEach((n) => n.remove());
                     this.overlay.setAttribute('transform', mode.kind === 'move' ? `translate(${f1(ddx)} ${f1(ddy)})` : '');
                     if (mode.kind === 'move') {
                         for (const c of mode.cells) {
@@ -532,9 +572,11 @@ export class SldView {
                 svg.removeEventListener('pointermove', onMove);
                 svg.removeEventListener('pointerup', onUp);
                 svg.removeEventListener('pointercancel', onUp);
+                this._mode = null;
                 this.overlay.removeAttribute('transform');
+                this.portLayer.textContent = '';
                 if (!moved) {
-                    if (mode.kind === 'pan' && e.button === 0) this.graph.clearSelection();
+                    if ((mode.kind === 'band' || mode.kind === 'pan') && e.button === 0 && !mode.add) this.graph.clearSelection();
                     return;
                 }
                 const ddx = Math.round((e.clientX - start.x) / this.scale / GRID) * GRID;
@@ -544,6 +586,8 @@ export class SldView {
                     if (ddx || ddy) this.moveCells(mode.cells, ddx, ddy);
                 } else if (mode.kind === 'resize') {
                     this.resizeBus(mode.cell, mode.side, ddx);
+                } else if (mode.kind === 'band' && mode.box) {
+                    this.selectInBox(mode.box, mode.add);
                 }
             };
             svg.addEventListener('pointermove', onMove);
@@ -559,16 +603,30 @@ export class SldView {
             this.ui.showDataDialog(cell);
         });
 
+        svg.addEventListener('keyup', (ev) => { if (ev.key === ' ') { this._space = false; svg.style.cursor = ''; } });
+        svg.addEventListener('blur', () => { this._space = false; svg.style.cursor = ''; });
         svg.addEventListener('keydown', (ev) => {
             const mod = ev.ctrlKey || ev.metaKey;
-            if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); this.ui.actions.get(ev.shiftKey ? 'redo' : 'undo').funct(); }
-            else if (mod && ev.key.toLowerCase() === 'y') { ev.preventDefault(); this.ui.actions.get('redo').funct(); }
-            else if (!mod && (ev.key === 'r' || ev.key === 'R')) { ev.preventDefault(); this.rotateSelection(ev.shiftKey ? -90 : 90); }
-            else if (ev.key === 'f' || ev.key === 'F') { ev.preventDefault(); this.fit(); }
+            const k = ev.key.toLowerCase();
+            const act = (name) => { ev.preventDefault(); runAction(this, name); };
+            if (ev.key === ' ') { ev.preventDefault(); this._space = true; svg.style.cursor = 'grab'; }
+            else if (mod && k === 'z') { ev.preventDefault(); this.ui.actions.get(ev.shiftKey ? 'redo' : 'undo').funct(); }
+            else if (mod && k === 'y') { ev.preventDefault(); this.ui.actions.get('redo').funct(); }
+            else if (mod && k === 'c') act('copy');
+            else if (mod && k === 'x') act('cut');
+            else if (mod && k === 'v') { ev.preventDefault(); pasteAt(this, this.pointer); }
+            else if (mod && k === 'd') act('duplicate');
+            else if (mod && k === 'a') act('selectAll');
+            else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); deleteSelection(this); }
+            else if (!mod && k === 'r') { ev.preventDefault(); this.rotateSelection(ev.shiftKey ? -90 : 90); }
+            else if (!mod && k === 'f') { ev.preventDefault(); this.fit(); }
             else if (ev.key === '+' || ev.key === '=') { ev.preventDefault(); this.zoom(1.25); }
             else if (ev.key === '-') { ev.preventDefault(); this.zoom(0.8); }
-            else if (ev.key === 'Escape') { this.graph.clearSelection(); }
-            else if (ev.key.startsWith('Arrow') && this.selected.size) {
+            else if (ev.key === 'Escape') { this.disarm(); this.hideTip(); this.graph.clearSelection(); }
+            else if (ev.key === 'Enter' && this.selected.size === 1) {
+                ev.preventDefault();
+                this.ui.showDataDialog(this.model.getCell([...this.selected][0]));
+            } else if (ev.key.startsWith('Arrow') && this.selected.size) {
                 ev.preventDefault();
                 const step = ev.shiftKey ? GRID * 5 : GRID;
                 const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[ev.key];
@@ -578,6 +636,227 @@ export class SldView {
 
         this._ro = new ResizeObserver(() => this.cull());
         this._ro.observe(this.host);
+    }
+
+    // ---------- building: palette, terminals, wires ----------
+
+    deleteSelection() { deleteSelection(this); }
+
+    /** Select the elements and wires wholly inside a box (diagram coordinates). */
+    selectInBox(b, add) {
+        const cells = [];
+        for (const n of this.nodes.values()) {
+            const it = n.item;
+            if (it.type === 'Result') continue;
+            const x0 = it.kind === 'wire' ? n.box.x : it.x, y0 = it.kind === 'wire' ? n.box.y : it.y;
+            const x1 = it.kind === 'wire' ? n.box.x + n.box.w : it.x + it.w, y1 = it.kind === 'wire' ? n.box.y + n.box.h : it.y + it.h;
+            if (it.kind === 'wire') {
+                const ps = it.points;
+                if (!ps.every((p) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h)) continue;
+            } else if (!(x0 >= b.x && y0 >= b.y && x1 <= b.x + b.w && y1 <= b.y + b.h)) continue;
+            const c = this.model.getCell(it.id);
+            if (c) cells.push(c);
+        }
+        if (add) this.graph.addSelectionCells(cells);
+        else this.graph.setSelectionCells(cells);
+    }
+
+    /** The connectable end for an element item: its type, its ports (null for a bus) and the symbol. */
+    endOf(item) {
+        const cell = this.model.getCell(item.id);
+        if (!cell || item.kind !== 'element' || item.type === 'Result') return null;
+        const href = BUS_TYPES.has(item.type) ? null : symbolHref(item);
+        return { cell, item, type: item.type, ports: BUS_TYPES.has(item.type) ? null : portsFor(item.type, href) };
+    }
+
+    /** The port of end e nearest the pointer (diagram coordinates), or a point on the bus. */
+    nearestPort(e, p) {
+        if (BUS_TYPES.has(e.type)) {
+            const port = busPort(e.item, p);
+            return { port, point: portPoint(e.item, port) };
+        }
+        if (!e.ports) return { port: null, point: { x: e.item.x + e.item.w / 2, y: e.item.y + e.item.h / 2 } };
+        let best = null;
+        for (const port of e.ports) {
+            const q = portPoint(e.item, port);
+            const d = Math.hypot(q.x - p.x, q.y - p.y);
+            if (!best || d < best.d) best = { port, point: q, d };
+        }
+        return best;
+    }
+
+    /** Draw the terminals of the element under the pointer; remember the one to start a wire from. */
+    showPorts(cell, ev) {
+        this._hoverEnd = null;
+        if (!cell || this.scale < LOD_TEXT) { this.portLayer.textContent = ''; return; }
+        const n = this.nodes.get(this.topLevel(cell).id);
+        const e = n && n.item.kind === 'element' ? this.endOf(n.item) : null;
+        if (!e || /Control/.test(e.type)) { this.portLayer.textContent = ''; return; }
+        const r = PORT_R / this.scale;
+        const p = ev ? this.toModel(ev) : null;
+        let html = '';
+        if (BUS_TYPES.has(e.type)) {
+            if (!p) { this.portLayer.textContent = ''; return; }
+            const q = this.nearestPort(e, p);
+            this._hoverEnd = { ...e, port: q.port, point: q.point };
+            html = `<circle class="port" cx="${f1(q.point.x)}" cy="${f1(q.point.y)}" r="${f1(r)}"><title>Drag to connect to this bus</title></circle>`;
+        } else if (e.ports) {
+            const near = p ? this.nearestPort(e, p) : null;
+            for (const port of e.ports) {
+                const q = portPoint(e.item, port);
+                const hot = near && near.port === port;
+                if (hot) this._hoverEnd = { ...e, port, point: q };
+                html += `<circle class="port${hot ? ' hot' : ''}" cx="${f1(q.x)}" cy="${f1(q.y)}" r="${f1(r)}">`
+                    + `<title>${esc(port.label ? port.label + ' terminal' : 'Terminal')}: drag to connect</title></circle>`;
+            }
+        } else {
+            return;
+        }
+        this.portLayer.innerHTML = html;
+    }
+
+    /** What the pointer is over while a wire is drawn: an end with its nearest port, or null. */
+    endAtPointer(ev, from) {
+        const p = this.toModel(ev);
+        const hits = document.elementsFromPoint(ev.clientX, ev.clientY);
+        let best = null;
+        const consider = (item) => {
+            const e = this.endOf(item);
+            if (!e || e.cell === from.cell) return;
+            const q = this.nearestPort(e, p);
+            const d = Math.hypot(q.point.x - p.x, q.point.y - p.y) * this.scale;
+            if (!best || d < best.d) best = { ...e, port: q.port, point: q.point, d };
+        };
+        for (const h of hits) {
+            const g = h.closest && h.closest('.sldv-el');
+            if (!g) continue;
+            const n = this.nodes.get(g.getAttribute('data-id'));
+            if (n) consider(n.item);
+        }
+        if (!best) {
+            // A terminal just outside an element's box: look at elements whose box is near.
+            const m = PORT_SNAP / this.scale;
+            for (const n of this.nodes.values()) {
+                const it = n.item;
+                if (it.kind !== 'element' || it.type === 'Result') continue;
+                if (p.x < it.x - m || p.x > it.x + it.w + m || p.y < it.y - m || p.y > it.y + it.h + m) continue;
+                consider(it);
+            }
+            if (best && best.d > PORT_SNAP && !BUS_TYPES.has(best.type)) best = null;
+        }
+        return best;
+    }
+
+    startWire(ev, from) {
+        const svg = this.svg;
+        svg.setPointerCapture(ev.pointerId);
+        this._mode = { kind: 'wire' };
+        const r = PORT_R / this.scale;
+        let target = null, check = null;
+        const origin = { port: from.port, point: from.point };
+        const draw = (e) => {
+            const p = this.toModel(e);
+            target = this.endAtPointer(e, from);
+            // Terminal to bus: the bus end goes straight in line with the terminal (no jog).
+            from.port = origin.port; from.point = origin.point;
+            if (target && BUS_TYPES.has(target.type) !== BUS_TYPES.has(from.type)) {
+                const bus = BUS_TYPES.has(target.type) ? target : from, term = bus === target ? from : target;
+                const port = busPortInLine(bus.item, term.point);
+                if (port) { bus.port = port; bus.point = portPoint(bus.item, port); }
+            } else if (target && BUS_TYPES.has(target.type) && BUS_TYPES.has(from.type)) {
+                // Bus to bus: the far end in line with where the wire left the first bus.
+                const port = busPortInLine(target.item, from.point);
+                if (port) { target.port = port; target.point = portPoint(target.item, port); }
+            }
+            check = target ? checkConnection(this.model, from, target) : null;
+            const end = target ? target.point : p;
+            const a = from.point;
+            // An orthogonal preview: down/up first from a terminal, along first from a bus.
+            const mid = BUS_TYPES.has(from.type) ? `L${f1(end.x)} ${f1(a.y)}` : `L${f1(a.x)} ${f1(end.y)}`;
+            let html = `<path class="rubber${check && !check.ok ? ' bad' : ''}" d="M${f1(a.x)} ${f1(a.y)}${mid}L${f1(end.x)} ${f1(end.y)}"/>`
+                + `<circle class="port hot" cx="${f1(a.x)}" cy="${f1(a.y)}" r="${f1(r)}"/>`;
+            if (target) {
+                html += check.ok
+                    ? `<circle class="port ok" cx="${f1(end.x)}" cy="${f1(end.y)}" r="${f1(r * 1.6)}"/>`
+                    : `<g class="nope"><circle cx="${f1(end.x)}" cy="${f1(end.y)}" r="${f1(r * 1.8)}"/>`
+                        + `<path d="M${f1(end.x - r)} ${f1(end.y - r)}L${f1(end.x + r)} ${f1(end.y + r)}M${f1(end.x + r)} ${f1(end.y - r)}L${f1(end.x - r)} ${f1(end.y + r)}"/></g>`;
+            }
+            this.portLayer.innerHTML = html;
+            if (check && !check.ok) this.showTip(check.reason, e);
+            else if (check && check.ok) this.showTip(check.kind === 'line' ? 'Release to add a line' : 'Release to connect', e, true);
+            else this.hideTip();
+        };
+        const onMove = (e) => draw(e);
+        const onUp = (e) => {
+            svg.removeEventListener('pointermove', onMove);
+            svg.removeEventListener('pointerup', onUp);
+            svg.removeEventListener('pointercancel', onUp);
+            this._mode = null;
+            this.portLayer.textContent = '';
+            if (e.type === 'pointercancel' || !target) { this.hideTip(); return; }
+            const res = connectEnds(this, from, target);
+            if (res.ok) this.hideTip();
+            else this.showTip(res.reason, e, false, 2500);
+        };
+        svg.addEventListener('pointermove', onMove);
+        svg.addEventListener('pointerup', onUp);
+        svg.addEventListener('pointercancel', onUp);
+        draw(ev);
+    }
+
+    showTip(text, ev, ok, hideAfter) {
+        const r = this.host.getBoundingClientRect();
+        this.tip.textContent = text;
+        this.tip.className = 'sldv-tip show' + (ok ? ' ok' : '');
+        this.tip.style.left = Math.min(r.width - 20, ev.clientX - r.left + 14) + 'px';
+        this.tip.style.top = (ev.clientY - r.top + 16) + 'px';
+        clearTimeout(this._tipTimer);
+        if (hideAfter) this._tipTimer = setTimeout(() => this.hideTip(), hideAfter);
+    }
+
+    hideTip() {
+        clearTimeout(this._tipTimer);
+        this.tip.className = 'sldv-tip';
+    }
+
+    /** Click-to-place: the next click on empty space puts this palette entry there. */
+    arm(entry) {
+        this.armed = entry;
+        this.svg.classList.toggle('armed', !!entry);
+        if (entry) this.svg.focus({ preventScroll: true });
+        if (this.onArmChange) this.onArmChange(entry);
+    }
+
+    disarm() {
+        if (!this.armed) return;
+        this.armed = null;
+        this.svg.classList.remove('armed');
+        if (this.onArmChange) this.onArmChange(null);
+    }
+
+    /** A drag from the palette: a ghost follows the pointer; released over the view, the element is placed. */
+    startPaletteDrag(entry, ev, href) {
+        const ghost = document.createElement('div');
+        ghost.className = 'sldv-ghost';
+        ghost.innerHTML = href ? `<img src="${esc(href)}" alt="">` : `<span>${esc(entry.title)}</span>`;
+        document.body.appendChild(ghost);
+        const at = (e) => { ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px'; };
+        at(ev);
+        let moved = false;
+        const x0 = ev.clientX, y0 = ev.clientY;
+        const move = (e) => { if (Math.hypot(e.clientX - x0, e.clientY - y0) > 4) moved = true; at(e); };
+        const up = (e) => {
+            window.removeEventListener('pointermove', move, true);
+            window.removeEventListener('pointerup', up, true);
+            ghost.remove();
+            if (!moved) return;     // a click: the tile's click handler arms it instead
+            const r = this.svg.getBoundingClientRect();
+            if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+            createElement(this, entry, this.toModel(e));
+            this.svg.focus({ preventScroll: true });
+        };
+        window.addEventListener('pointermove', move, true);
+        window.addEventListener('pointerup', up, true);
     }
 
     // ---------- edits, all through the model ----------

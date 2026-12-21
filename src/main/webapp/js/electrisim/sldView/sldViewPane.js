@@ -45,6 +45,21 @@ const CSS = `
 .sldv-svg.lod-text text,.sldv-svg.lod-text .tag,.sldv-svg.moving text,.sldv-svg.moving .tag{display:none}
 .sldv-svg.lod-symbol .sym{display:none}
 .sldv-svg.lod-symbol .box{display:inline}
+.sldv-body{flex:1;min-height:0;display:flex}
+.sldv-svg.armed{cursor:copy}
+.sldv-svg .port{fill:#fff;stroke:#0969da;stroke-width:1.5;vector-effect:non-scaling-stroke;cursor:crosshair}
+.sldv-svg .port.hot{fill:#0969da}
+.sldv-svg .port.ok{fill:rgba(26,127,55,.25);stroke:#1a7f37;stroke-width:2}
+.sldv-svg .nope circle{fill:rgba(207,34,46,.15);stroke:#cf222e;stroke-width:2;vector-effect:non-scaling-stroke}
+.sldv-svg .nope path{stroke:#cf222e;stroke-width:2;vector-effect:non-scaling-stroke}
+.sldv-svg .rubber{fill:none;stroke:#0969da;stroke-width:1.5;stroke-dasharray:5 3;vector-effect:non-scaling-stroke;pointer-events:none}
+.sldv-svg .rubber.bad{stroke:#cf222e}
+.sldv-svg .band{fill:rgba(9,105,218,.08);stroke:#0969da;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none}
+.sldv-tip{position:absolute;display:none;max-width:260px;padding:4px 8px;border-radius:4px;background:#cf222e;color:#fff;
+  font-size:11px;line-height:1.35;pointer-events:none;z-index:5;box-shadow:0 2px 6px rgba(0,0,0,.2)}
+.sldv-tip.show{display:block}
+.sldv-tip.ok{background:#1a7f37}
+.sldv-bar button.on{background:#ddf4ff;border-color:#54aeff}
 `;
 
 const ICON = {
@@ -53,6 +68,10 @@ const ICON = {
     zout: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4"/></svg>',
     rot: '<svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5"/></svg>',
     close: '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
+    pal: '<svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>',
+    del: '<svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.7 8.5h5.6l.7-8.5"/></svg>',
+    undo: '<svg viewBox="0 0 16 16"><path d="M5 3L2 6l3 3M2 6h7.5a4 4 0 0 1 0 8H7"/></svg>',
+    redo: '<svg viewBox="0 0 16 16"><path d="M11 3l3 3-3 3M14 6H6.5a4 4 0 0 0 0 8H9"/></svg>',
 };
 
 function editorUi() {
@@ -103,7 +122,8 @@ function status(view) {
     const wires = view.nodes.size - els;
     pane.status.textContent = `${pane.sourceName} · ${els} elements, ${wires} wires · zoom ${Math.round(view.scale * 100)}%`
         + ` · drawn in ${Math.round(view.lastBuildMs || 0)} ms`
-        + (view.selected.size ? ` · ${view.selected.size} selected` : '');
+        + (view.selected.size ? ` · ${view.selected.size} selected` : '')
+        + (view.armed ? ` · click to place ${view.armed.title} (Esc cancels, Shift keeps it)` : ' · drag a terminal to connect; drag empty space to select, Space+drag to pan');
 }
 
 export async function openSldView() {
@@ -119,14 +139,19 @@ export async function openSldView() {
     const el = document.createElement('div');
     el.className = 'sldv-pane';
     el.innerHTML = '<div class="sldv-split" title="Drag to resize"></div>'
-        + '<div class="sldv-bar"><span class="sldv-title">New SLD view<small>preview, same model</small></span>'
+        + '<div class="sldv-bar">'
+        + `<button data-cmd="pal" class="on" title="Show or hide the palette: drag an element onto the view, or click it and then click where it goes">${ICON.pal}</button>`
+        + '<span class="sldv-title">New SLD view<small>same model</small></span>'
         + '<input class="sldv-find" type="search" placeholder="Find element" title="Find an element by name and centre it">'
         + `<button data-cmd="fit" title="Fit to window (F, or double-click the background)">${ICON.fit}</button>`
         + `<button data-cmd="zin" title="Zoom in (+)">${ICON.zin}</button>`
         + `<button data-cmd="zout" title="Zoom out (-)">${ICON.zout}</button>`
         + `<button data-cmd="rot" title="Rotate selection 90° (R; Shift+R the other way)">${ICON.rot}</button>`
+        + `<button data-cmd="del" title="Delete the selection with its wires (Delete)">${ICON.del}</button>`
+        + `<button data-cmd="undo" title="Undo (Ctrl+Z)">${ICON.undo}</button>`
+        + `<button data-cmd="redo" title="Redo (Ctrl+Y)">${ICON.redo}</button>`
         + `<button data-cmd="close" title="Close the new view">${ICON.close}</button></div>`
-        + '<div class="sldv-host"></div><div class="sldv-status">Loading...</div>';
+        + '<div class="sldv-body"><div class="sldv-host"></div></div><div class="sldv-status">Loading...</div>';
     ui.diagramContainer.parentNode.appendChild(el);
     pane = {
         el,
@@ -143,6 +168,19 @@ export async function openSldView() {
     const { SldView } = await import('./sldView.js');
     const view = new SldView(pane.host, ui);
     pane.view = view;
+    view.onArmChangeStatus = () => status(view);
+    try {
+        const { buildPalette } = await import('./palette.js');
+        pane.palette = buildPalette(el.querySelector('.sldv-body'), {
+            onDragStart: (entry, ev, href) => view.startPaletteDrag(entry, ev, href),
+            onArm: (entry) => view.arm(entry),
+        });
+        el.querySelector('.sldv-body').insertBefore(pane.palette.el, pane.host);
+        view.onArmChange = (entry) => { if (!entry) pane.palette.disarm(); status(view); };
+        setTimeout(() => view.cull(), 0);
+    } catch (e) {
+        console.error('SLD view: palette not available', e);
+    }
     pane.sourceName = view.source.name;
     view.onViewChange = () => status(view);
     const sel = () => setTimeout(() => status(view), 0);
@@ -158,6 +196,10 @@ export async function openSldView() {
         else if (cmd === 'zin') view.zoom(1.25);
         else if (cmd === 'zout') view.zoom(0.8);
         else if (cmd === 'rot') view.rotateSelection(90);
+        else if (cmd === 'del') view.deleteSelection();
+        else if (cmd === 'undo') ui.actions.get('undo').funct();
+        else if (cmd === 'redo') ui.actions.get('redo').funct();
+        else if (cmd === 'pal' && pane.palette) { pane.palette.toggle(); b.classList.toggle('on'); }
         else if (cmd === 'close') closeSldView();
     });
     el.querySelector('.sldv-find').addEventListener('keydown', (ev) => {

@@ -1,0 +1,199 @@
+/**
+ * The new SLD view's own palette (SLD plan §7, phase 2; user's choice 21 Dec 2026: "New palette in the pane").
+ *
+ * Its entries are read from the old sidebar's own definition (Sidebar.prototype.addElectricalPalette), run
+ * against a recorder instead of the sidebar, so both offer the same elements with the same styles and sizes.
+ * A placed element then gets its parameters from electrisimConfigureNewCells, the old drop's own code.
+ */
+
+import { IEC_SYMBOLS } from '../sldStyle.js';
+
+const MORE = {
+    'Shunt Reactor': 'shunt', 'SSC': 'ssc', 'TCSC': 'tcsc', 'VSC': 'vsc', 'B2B VSC': 'b2b-vsc', 'Load DC': 'load-dc',
+    'Source DC': 'source-dc', 'DC Line': 'dc-line', 'DC Breaker': 'dc-breaker-closed', 'Switch': 'switch-closed',
+    'Grounding Transformer': 'grounding-transformer', 'DC/DC Converter': 'dc-dc', 'DC Diode': 'dc-diode',
+    'Battery': 'battery', 'Supercapacitor': 'supercap', 'Flywheel': 'flywheel', 'SOFC': 'sofc', 'PV Array': 'pv-array',
+    'PCS': 'pcs', 'Solid-State Transformer': 'sst', 'DC Capacitor': 'dc-capacitor', 'Storage': 'storage',
+};
+
+// The pane's groups, by element type; a type not listed goes to "Other".
+const GROUPS = [
+    ['Sources', ['External Grid', 'Generator', 'Static Generator', 'Asymmetric Static Generator', 'Wind Turbine', 'PVSystem']],
+    ['Buses', ['Bus', 'DC Bus']],
+    ['Transformers', ['Transformer', 'Three Winding Transformer', 'Grounding Transformer']],
+    ['Loads', ['Load', 'Asymmetric Load', 'Motor']],
+    ['Branches', ['Impedance', 'Ward', 'Extended Ward', 'DC Line']],
+    ['Switching', ['Switch', 'DC Breaker']],
+    ['Compensation & FACTS', ['Shunt Reactor', 'Capacitor', 'SVC', 'TCSC', 'SSC']],
+    ['Storage', ['Storage']],
+    ['Converters', ['VSC', 'B2B VSC', 'PCS', 'Solid-State Transformer', 'DC/DC Converter', 'DC Diode']],
+    ['DC & microgrid', ['Load DC', 'Source DC', 'DC Capacitor', 'Battery', 'Supercapacitor', 'Flywheel', 'SOFC', 'PV Array']],
+    ['Single-phase (OpenDSS)', ['Load 1ph', 'Source 1ph', 'Generator 1ph', 'Transformer 1ph']],
+    ['Controls', ['RegControl', 'CapControl', 'StorageController', 'WindTurbineController', 'WindTurbineDynamicController', 'ParkController']],
+];
+
+const styleMap = (style) => {
+    const o = {};
+    for (const part of String(style || '').split(';')) {
+        const i = part.indexOf('=');
+        if (i > 0) o[part.slice(0, i).trim()] = part.slice(i + 1).trim();
+    }
+    return o;
+};
+
+/** The image the palette tile and the view draw for an entry. */
+export function entryHref(entry) {
+    const st = styleMap(entry.style);
+    if (st.shape === 'image' && st.image) return st.image;
+    const t = st.shapeELXXX;
+    const name = IEC_SYMBOLS[t] || MORE[t];
+    return name ? `images/electrical/sym-${name}.svg` : null;
+}
+
+let CATALOG = null;
+
+/**
+ * Run the sidebar's electrical palette definition against a recorder.
+ * @returns {Array<{title: string, entries: Array<{style, w, h, value, title, type, tags}>}>}
+ */
+export function readCatalog() {
+    if (CATALOG) return CATALOG;
+    const groups = [];
+    let pending = [];
+    const rec = Object.create(Sidebar.prototype);
+    Object.assign(rec, {
+        graph: window.App && App._editorUi && App._editorUi.editor.graph,
+        editorUi: window.App && App._editorUi,
+        createVertexTemplateEntry(style, w, h, value, title, a, b, tags) {
+            const st = styleMap(style);
+            const entry = { style, w, h, value: value || '', title: title || st.shapeELXXX, type: st.shapeELXXX, tags: tags || '' };
+            if (st.shapeELXXX) pending.push(entry);
+            const f = () => document.createElement('a');
+            f.entry = entry;
+            return f;
+        },
+        createEdgeTemplateEntry() { const f = () => document.createElement('a'); return f; },
+        getTagsForStencil() { return []; },
+        setCurrentSearchEntryLibrary() {},
+        addPaletteFunctions(id, title, expanded, fns) {
+            const entries = (fns || []).map((f) => f && f.entry).filter(Boolean);
+            groups.push({ id, title, entries: entries.length ? entries : pending });
+            pending = [];
+        },
+        addPalette(id, title, expanded, onInit) {
+            const host = document.createElement('div');
+            try { if (onInit) onInit(host); } catch (e) { /* the recorder only needs the entries */ }
+            groups.push({ id, title, entries: pending });
+            pending = [];
+        },
+    });
+    try {
+        Sidebar.prototype.addElectricalPalette.call(rec);
+    } catch (e) {
+        console.warn('SLD palette: sidebar definition stopped early', e);
+    }
+    if (pending.length) groups.push({ id: 'more', title: 'More', entries: pending });
+
+    // Regroup under the pane's names; one entry per type.
+    const out = GROUPS.map(([title]) => ({ title, entries: [] }));
+    const other = { title: 'Other', entries: [] };
+    const seen = new Set();
+    for (const g of groups) {
+        for (const e of g.entries) {
+            if (!e.type || seen.has(e.type)) continue;
+            seen.add(e.type);
+            const k = GROUPS.findIndex(([, types]) => types.includes(e.type));
+            (k >= 0 ? out[k] : other).entries.push(e);
+        }
+    }
+    for (const [k, [, types]] of GROUPS.entries()) {
+        out[k].entries.sort((x, y) => types.indexOf(x.type) - types.indexOf(y.type));
+    }
+    CATALOG = [...out, other].filter((g) => g.entries.length);
+    return CATALOG;
+}
+
+const PCSS = `
+.sldv-pal{width:132px;flex:none;border-right:1px solid #d0d7de;background:#fbfcfd;display:flex;flex-direction:column;min-height:0}
+.sldv-pal.closed{display:none}
+.sldv-pal input{margin:6px;height:22px;border:1px solid #d0d7de;border-radius:4px;padding:0 6px;font:inherit;min-width:0}
+.sldv-pal-list{overflow:auto;flex:1;padding:0 4px 8px}
+.sldv-pal h4{margin:8px 2px 3px;font-size:10px;font-weight:600;color:#57606a;text-transform:uppercase;letter-spacing:.04em}
+.sldv-pal-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:2px}
+.sldv-tile{height:38px;border:1px solid transparent;border-radius:5px;background:none;cursor:grab;padding:3px;display:flex;
+  align-items:center;justify-content:center;touch-action:none}
+.sldv-tile:hover{background:#eaeef2;border-color:#d0d7de}
+.sldv-tile.armed{background:#ddf4ff;border-color:#0969da}
+.sldv-tile img{max-width:30px;max-height:30px;pointer-events:none}
+.sldv-tile .bar{width:30px;height:4px;background:#1f2328;border-radius:1px}
+.sldv-tile .bar.dc{background:#1f2328;box-shadow:0 3px 0 -1px #fff,0 4px 0 #1f2328}
+.sldv-tile .txt{font-size:8px;color:#57606a;text-align:center;line-height:1.1}
+.sldv-ghost{position:fixed;pointer-events:none;z-index:100000;opacity:.75;transform:translate(-50%,-50%)}
+.sldv-ghost img{width:36px;height:36px}
+`;
+
+/**
+ * Build the palette column. onPick(entry, ev) starts a drag; onArm(entry|null) arms click-to-place.
+ */
+export function buildPalette(host, { onDragStart, onArm }) {
+    if (!document.getElementById('sldv-pal-css')) {
+        const s = document.createElement('style');
+        s.id = 'sldv-pal-css';
+        s.textContent = PCSS;
+        document.head.appendChild(s);
+    }
+    const el = document.createElement('div');
+    el.className = 'sldv-pal';
+    el.innerHTML = '<input type="search" placeholder="Search elements" title="Type to filter the palette">'
+        + '<div class="sldv-pal-list"></div>';
+    host.appendChild(el);
+    const list = el.querySelector('.sldv-pal-list');
+    const tiles = [];
+    let armed = null;
+
+    for (const g of readCatalog()) {
+        const h = document.createElement('h4');
+        h.textContent = g.title;
+        const grid = document.createElement('div');
+        grid.className = 'sldv-pal-grid';
+        list.appendChild(h);
+        list.appendChild(grid);
+        for (const e of g.entries) {
+            const t = document.createElement('button');
+            t.type = 'button';
+            t.className = 'sldv-tile';
+            t.title = `${e.title}\nDrag onto the view, or click and then click where it goes.`;
+            t.setAttribute('aria-label', e.title);
+            const href = entryHref(e);
+            if (e.type === 'Bus' || e.type === 'DC Bus') t.innerHTML = `<span class="bar${e.type === 'DC Bus' ? ' dc' : ''}"></span>`;
+            else if (href) t.innerHTML = `<img src="${href}" alt="">`;
+            else t.innerHTML = `<span class="txt">${e.title.replace(/[<>&]/g, '')}</span>`;
+            grid.appendChild(t);
+            t.addEventListener('pointerdown', (ev) => {
+                if (ev.button !== 0) return;
+                ev.preventDefault();
+                onDragStart(e, ev, href);
+            });
+            t.addEventListener('click', () => {
+                armed = armed === e ? null : e;
+                tiles.forEach((x) => x.el.classList.toggle('armed', x.entry === armed));
+                onArm(armed);
+            });
+            tiles.push({ el: t, entry: e, head: h, grid, text: `${e.title} ${e.type} ${g.title} ${e.tags}`.toLowerCase() });
+        }
+    }
+    el.querySelector('input').addEventListener('input', (ev) => {
+        const q = ev.target.value.trim().toLowerCase();
+        for (const t of tiles) t.el.style.display = !q || t.text.includes(q) ? '' : 'none';
+        for (const grid of list.querySelectorAll('.sldv-pal-grid')) {
+            const any = [...grid.children].some((c) => c.style.display !== 'none');
+            grid.style.display = any ? '' : 'none';
+            grid.previousSibling.style.display = any ? '' : 'none';
+        }
+    });
+    return {
+        el,
+        disarm() { armed = null; tiles.forEach((x) => x.el.classList.remove('armed')); },
+        toggle(open) { el.classList.toggle('closed', open === undefined ? !el.classList.contains('closed') : !open); },
+    };
+}

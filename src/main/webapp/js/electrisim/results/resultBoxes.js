@@ -1184,6 +1184,56 @@ function createResultPlaceholder(graph, parentEdge, componentCell, opts) {
     }
 }
 
+//=============================================================================
+// A new Line's parameters (bus-bus or switch-switch connection). Shared by the old canvas's
+// connect handler and the new SLD view, so both create the same Line.
+//=============================================================================
+function electrisimNewLineValue(source, target) {
+    //utworzenie parametrów linii
+    var listaParametry = mxUtils.createXmlDocument().createElement("object");
+    //listaParametry.setAttribute("label", parametry || "");
+    listaParametry.setAttribute("from_bus", source.mxObjectId);
+    listaParametry.setAttribute("to_bus", target.mxObjectId);
+
+    //INPUT
+    listaParametry.setAttribute("length_km", "0");
+
+    listaParametry.setAttribute("parallel", "1");
+    listaParametry.setAttribute("df", "1");
+
+    //możliwość wyboru z biblioteki
+    listaParametry.setAttribute("parameters", true);
+    // listaParametry.setAttribute("standard_type", false);
+    // listaParametry.setAttribute("line_type", true);
+    listaParametry.setAttribute("name", "Line");            
+
+    //Load_flow_parameters
+    listaParametry.setAttribute("Load_flow_parameters", "");
+    listaParametry.setAttribute("r_ohm_per_km", "0");
+    listaParametry.setAttribute("x_ohm_per_km", "0");
+    listaParametry.setAttribute("c_nf_per_km", "0");
+    listaParametry.setAttribute("g_us_per_km", "0");
+    listaParametry.setAttribute("max_i_ka", "0");
+    listaParametry.setAttribute("type", "cs");
+
+    //Short_circuit_parameters
+    listaParametry.setAttribute("Short_circuit_parameters", "");
+    listaParametry.setAttribute("r0_ohm_per_km", 0.0); //w specyfikacji PandaPower jako nan
+    listaParametry.setAttribute("x0_ohm_per_km", "0"); //w specyfikacji PandaPower jako nan
+    listaParametry.setAttribute("c0_nf_per_km", "0"); //w specyfikacji PandaPower jako nan
+    listaParametry.setAttribute("endtemp_degree", "0");                   
+
+   
+    //listaParametry.setAttribute("max_loading_percent", "0"); //w specyfikacji PandaPower jako nan
+    //listaParametry.setAttribute("endtemp_degree", "0"); //w specyfikacji PandaPower jako nan
+    //listaParametry.setAttribute("in_service", "True"); //in_service nie działa
+    return listaParametry;
+}
+if (typeof window !== 'undefined') {
+    window.electrisimNewLineValue = electrisimNewLineValue;
+    window.createResultPlaceholder = createResultPlaceholder;
+}
+
 function applyResultBoxesHook() {
     if (typeof mxGraph === 'undefined' || typeof mxConnectionHandler === 'undefined' || originalGraphAddEdge !== null) return;
     originalGraphAddEdge = mxGraph.prototype.addEdge;
@@ -1436,44 +1486,7 @@ function applyResultBoxesHook() {
             (isSwitchEndpoint(g.source) && isSwitchEndpoint(g.target));
         if (isLineConnection) {
 
-            //utworzenie parametrów linii
-            var listaParametry = mxUtils.createXmlDocument().createElement("object");
-            //listaParametry.setAttribute("label", parametry || "");
-            listaParametry.setAttribute("from_bus", g.source.mxObjectId);
-            listaParametry.setAttribute("to_bus", g.target.mxObjectId);
-
-            //INPUT
-            listaParametry.setAttribute("length_km", "0");
-
-            listaParametry.setAttribute("parallel", "1");
-            listaParametry.setAttribute("df", "1");
-
-            //możliwość wyboru z biblioteki
-            listaParametry.setAttribute("parameters", true);
-            // listaParametry.setAttribute("standard_type", false);
-            // listaParametry.setAttribute("line_type", true);
-            listaParametry.setAttribute("name", "Line");            
-
-            //Load_flow_parameters
-            listaParametry.setAttribute("Load_flow_parameters", "");
-            listaParametry.setAttribute("r_ohm_per_km", "0");
-            listaParametry.setAttribute("x_ohm_per_km", "0");
-            listaParametry.setAttribute("c_nf_per_km", "0");
-            listaParametry.setAttribute("g_us_per_km", "0");
-            listaParametry.setAttribute("max_i_ka", "0");
-            listaParametry.setAttribute("type", "cs");
-
-            //Short_circuit_parameters
-            listaParametry.setAttribute("Short_circuit_parameters", "");
-            listaParametry.setAttribute("r0_ohm_per_km", 0.0); //w specyfikacji PandaPower jako nan
-            listaParametry.setAttribute("x0_ohm_per_km", "0"); //w specyfikacji PandaPower jako nan
-            listaParametry.setAttribute("c0_nf_per_km", "0"); //w specyfikacji PandaPower jako nan
-            listaParametry.setAttribute("endtemp_degree", "0");                   
-
-           
-            //listaParametry.setAttribute("max_loading_percent", "0"); //w specyfikacji PandaPower jako nan
-            //listaParametry.setAttribute("endtemp_degree", "0"); //w specyfikacji PandaPower jako nan
-            //listaParametry.setAttribute("in_service", "True"); //in_service nie działa
+            var listaParametry = electrisimNewLineValue(g.source, g.target);
 
             e.setValue(g, listaParametry)
 
