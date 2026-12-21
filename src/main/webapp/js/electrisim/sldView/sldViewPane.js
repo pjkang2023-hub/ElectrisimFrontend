@@ -25,6 +25,7 @@ const saveFull = (on) => { try { localStorage.setItem(STORE_FULL, on ? '1' : '0'
 import { writeSymbolSet } from './symbolSet.js';
 import * as subs from './subDiagrams.js';
 import * as macros from './macros.js';
+import { installEditorMenus } from './editorMenus.js';
 import { setupLayers, LAYERS_CSS } from './layers.js';
 import { attachFlowResults } from './flowResults.js';   // also keeps the last load flow result from startup
 
@@ -822,6 +823,15 @@ export async function openSldView() {
         else if (cmd === 'pal' && pane.palette) { pane.palette.toggle(); b.classList.toggle('on'); }
         else if (cmd === 'close') closeSldView();
     });
+    view.svg.addEventListener('keydown', (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'f') {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const f = el.querySelector('.sldv-find');
+            f.focus();
+            f.select();
+        }
+    });
     el.querySelector('.sldv-find').addEventListener('keydown', (ev) => {
         if (ev.key !== 'Enter') return;
         const q = ev.target.value.trim().toLowerCase();
@@ -888,6 +898,7 @@ export async function setFull(on) {
     pane.full = !!on;
     pane.el.classList.toggle('full', pane.full);
     saveFull(pane.full);
+    if (pane.full) installEditorMenus(ui, () => pane);   // stay the outermost View/Edit/Arrange wrapper
     layout(ui);
     const v = pane.view;
     if (v) setTimeout(() => { if (pane && pane.view === v) { v.fit(); v.svg.focus({ preventScroll: true }); } }, 200);
@@ -958,6 +969,7 @@ function install() {
             if (item2) item2.setAttribute('title', 'Use the new single-line editor over the whole drawing area; untick to go back to the old canvas. Remembered in this browser.');
         };
     }
+    installEditorMenus(ui, () => pane);
     window.openSldView = openSldView;
     window.closeSldView = closeSldView;
     window.setSldFull = setFull;
