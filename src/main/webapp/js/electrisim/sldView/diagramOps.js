@@ -18,6 +18,7 @@ import { BUS_TYPES, busPort, busPortInLine, portPoint, checkConnection } from '.
 import { createElement, connectEnds } from './authoring.js';
 import { readCatalog } from './palette.js';
 import { listDiagrams, diagramName, refId, netCellOf, createDiagram, addToDiagram, refsTo, SubDiagramSource } from './subDiagrams.js';
+import { mainParams } from '../utils/elementParams.js';
 
 const MAIN = 'diagram 1';
 
@@ -72,10 +73,7 @@ function paramsOf(c, all) {
         if (val === '' || /^mxCell#/.test(val) || (!all && val.length > 60)) continue;
         out[a.name] = val;
     }
-    if (all) return out;
-    const keep = {};
-    Object.keys(out).filter((k) => k !== 'name').slice(0, 14).forEach((k) => { keep[k] = out[k]; });
-    return keep;
+    return all ? out : mainParams(typeOf(c), out);
 }
 
 /** Top-level absolute box of a vertex (its parents are other vertices only for nested cells). */

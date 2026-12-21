@@ -10,6 +10,8 @@
  * electrisimCopilotToggle, electrisimCopilotAsk.
  */
 import { STUDY_FAMILIES } from './studyMenu.js';
+import { mainParams } from './utils/elementParams.js';
+import { activeOperatingState, chooseOperatingState, siteStates, checkDesignResult } from './operatingState.js';
 
 const URL_KEY = 'electrisim.copilot.url';
 const WIDTH_KEY = 'electrisim.copilot.width';
@@ -37,13 +39,7 @@ function attrsOf(c, all) {
         if (val === '' || /^mxCell#/.test(val) || (!all && val.length > 60)) continue;   // runtime refs mean nothing
         out[a.name] = val;
     }
-    if (!all) {   // the first parameters are the data window's main ones
-        const keys = Object.keys(out).filter((k) => k !== 'name').slice(0, 14);
-        const short = { };
-        keys.forEach((k) => { short[k] = out[k]; });
-        return short;
-    }
-    return out;
+    return all ? out : mainParams(typeOf(c), out);   // the type's defining parameters first
 }
 const nameOf = (c) => {
     // the name shown on the canvas is a plain child label (e.g. "Bus-1 110kV"); the name attribute is often generic
@@ -142,6 +138,35 @@ const PAGE_TOOLS = {
         if (r.choice !== 'switch') return { ok: false, content: 'The user chose to stay in Ask mode.' + (r.note ? ' Note: ' + r.note : '') };
         setMode('build');
         return { ok: true, switched: true, content: 'The user switched to Build mode. Continue with the change.' };
+    },
+    operating_state(args) {
+        const st = siteStates();
+        const how = 'The user loads one, or makes one from the drawing and adds states, with Site > Operating State...';
+        if (args.action === 'list' || !args.action) {
+            if (!st) return { ok: true, content: 'No Site is loaded, so studies run in the drawn (normal) state. ' + how };
+            return { ok: true, content: st };
+        }
+        if (!st) return { ok: false, content: 'No Site is loaded. ' + how };
+        if (args.action === 'clear') {
+            chooseOperatingState(null);
+            return { ok: true, content: 'Studies now run in the drawn (normal) state.' };
+        }
+        if (!args.state_id || !chooseOperatingState(args.state_id)) {
+            return { ok: false, content: `No state ${args.state_id || '(none given)'}; the Site's states: ${st.states.map((x) => x.id).join(', ')}` };
+        }
+        return { ok: true, content: `Studies now run in ${args.state_id}. The banner at the foot of the drawing shows it; `
+            + 'a study run now comes back with the twin\'s verdict (inside, provisional or outside).' };
+    },
+    async check_design() {
+        try {
+            const out = await checkDesignResult(editorUi());
+            const findings = (out.findings || []).slice(0, 60).map((f) => ({ severity: f.severity, gate: f.gate, where: f.scope, message: f.message, remedy: f.remedy || undefined }));
+            return { ok: true, content: { site: out.site_id, site_loaded: out.site_loaded, states: out.states, counts: out.counts, notes: out.notes || [],
+                findings, more: (out.findings || []).length > 60 ? (out.findings.length - 60) + ' more not listed' : undefined,
+                reading: 'The gates screen from ratings: a PASS is necessary, not sufficient - a study decides.' } };
+        } catch (e) {
+            return { ok: false, content: 'Check Design failed: ' + (e && e.message || e) };
+        }
     },
     edit_elements: editElements,
     delete_elements: deleteElements,
@@ -371,6 +396,8 @@ function ensurePanel() {
       </footer>`;
     document.body.appendChild(panel);
     place();
+    panel.addEventListener('mousedown', () => front(true));
+    document.addEventListener('mousedown', (e) => { if (panel.style.display !== 'none' && !panel.contains(e.target)) front(false); }, true);
     window.addEventListener('resize', place);
     const $ = (s) => panel.querySelector(s);
     $('.ecp-close').onclick = () => toggle(false);
@@ -414,8 +441,13 @@ function toggle(on) {
     ensurePanel();
     const vis = on === undefined ? panel.style.display === 'none' : on;
     panel.style.display = vis ? 'flex' : 'none';
-    if (vis) { place(); panel.querySelector('textarea').focus(); }
+    if (vis) { place(); front(true); panel.querySelector('textarea').focus(); }
 }
+
+// The result windows (the health dashboard, the flow legend, a study's notes) float at z-index 10000 and more. The
+// panel comes in front of them when it is opened or used, and goes back behind when the user works elsewhere.
+const Z_FRONT = 10030, Z_BACK = 6;
+function front(on) { if (panel) panel.style.zIndex = String(on ? Z_FRONT : Z_BACK); }
 
 const body = () => panel.querySelector('.ecp-body');
 
@@ -512,7 +544,11 @@ const fileTitle = () => { try { const f = editorUi()?.getCurrentFile?.(); return
 function pageContext() {
     const g = graphOf();
     const sel = g ? g.getSelectionCells().filter(isElement).slice(0, 10).map((c) => ({ id: c.id, type: typeOf(c), name: nameOf(c) })) : [];
-    return { file: fileTitle(), selection: sel };
+    const view = typeof window.getSldView === 'function' ? window.getSldView() : null;
+    const st = activeOperatingState();
+    return { file: fileTitle(), selection: sel,
+        diagram: view && view.source && view.source.sub ? view.source.name : 'Diagram 1',
+        operating_state: st ? `${st.stateId} (Site ${st.site.id || st.fileName})` : 'normal (as drawn)' };
 }
 
 async function send(textArg) {
@@ -709,7 +745,13 @@ async function refreshStatus() {
         state.status = await (await fetch(api('/status'))).json();
         state.settings = state.status.settings;
         const s = state.settings;
-        panel.querySelector('.ecp-model').textContent = s.provider === 'anthropic' ? (s.model || 'Claude') : (s.model || 'local model');
+        const badge = panel.querySelector('.ecp-model');
+        // Claude needs a key or an `ant auth login` sign-in; without one, say so rather than name a model
+        const noKey = s.provider === 'anthropic' && state.status.keys && !state.status.keys.anthropic;
+        badge.textContent = noKey ? 'Claude: no key' : s.provider === 'anthropic' ? (s.model || 'Claude') : (s.model || 'local model');
+        badge.title = noKey ? 'No Claude key or sign-in: open Settings' : 'Model';
+        badge.style.cssText = noKey ? 'background:#fdecea;color:#b71c1c;cursor:pointer' : '';
+        badge.onclick = noKey ? () => show('settings') : null;
         return state.status;
     } catch (e) {
         panel.querySelector('.ecp-model').textContent = 'offline';
