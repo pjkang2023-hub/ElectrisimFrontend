@@ -26,6 +26,7 @@ import { writeSymbolSet } from './symbolSet.js';
 import * as subs from './subDiagrams.js';
 import * as macros from './macros.js';
 import { installEditorMenus } from './editorMenus.js';
+import { pauseCanvas, resumeCanvas } from './canvasPause.js';
 import { setupLayers, LAYERS_CSS } from './layers.js';
 import { attachFlowResults } from './flowResults.js';   // also keeps the last load flow result from startup
 
@@ -900,6 +901,8 @@ export async function setFull(on) {
     saveFull(pane.full);
     if (pane.full) installEditorMenus(ui, () => pane);   // stay the outermost View/Edit/Arrange wrapper
     layout(ui);
+    if (pane.full) pauseCanvas(ui.editor.graph);         // hidden under the editor: keep positions, stop drawing
+    else resumeCanvas(ui.editor.graph);
     const v = pane.view;
     if (v) setTimeout(() => { if (pane && pane.view === v) { v.fit(); v.svg.focus({ preventScroll: true }); } }, 200);
 }
@@ -924,6 +927,7 @@ export function closeSldView() {
     if (ui.tabContainer) ui.tabContainer.style.right = dc.style.right;
     pane.el.remove();
     pane = null;
+    resumeCanvas(ui.editor.graph);
     ui.editor.graph.sizeDidChange();
     if (shown && window.electrisimCopilotPlace) window.electrisimCopilotPlace();
 }
