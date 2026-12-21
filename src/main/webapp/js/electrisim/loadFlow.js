@@ -1,3 +1,5 @@
+import { transformerSidesByPorts } from './utils/transformerPorts.js';
+
 // Helper function to download Pandapower Python code as a file
 const downloadPandapowerPython = (pythonCode) => {
     console.log('🔽 downloadPandapowerPython() called');
@@ -673,6 +675,17 @@ const getAttributesAsObject = (cell, attributeMap) => {
 
 // Add helper function for transformer bus connections
 const getTransformerConnections = (cell, strictValidation = false) => {
+    // The terminals the wires are pinned to name the sides; ranking by vn_kv is the fallback.
+    const byPorts = transformerSidesByPorts(cell, 2);
+    if (byPorts) {
+        return {
+            hv_bus: byPorts.hv.mxObjectId?.replace('#', '_'),
+            lv_bus: byPorts.lv.mxObjectId?.replace('#', '_'),
+            hv_cell: byPorts.hv,
+            lv_cell: byPorts.lv,
+            byPorts: true,
+        };
+    }
     const isBus = (connectedCell) => {
         if (!connectedCell || !connectedCell.style) return false;
         return connectedCell.style.includes('shape=mxgraph.electrical.transmission.busbar') ||
@@ -1066,7 +1079,8 @@ const updateTransformerBusConnections = (transformers, busbars, graph) => {
             }
             if (!hv || !lv) throw new Error('not connected to two busbars (HV "' + (hv && hv.userFriendlyName || transformer.hv_bus || "—") + '", LV "' + (lv && lv.userFriendlyName || transformer.lv_bus || "—") + '")');
             const hvKv = parseFloat(hv.vn_kv), lvKv = parseFloat(lv.vn_kv);
-            const swap = Number.isFinite(hvKv) && Number.isFinite(lvKv) && lvKv > hvKv;
+            // sides named by the wires' terminals stay as drawn (a wrong bus voltage is reported, not swapped)
+            const swap = Number.isFinite(hvKv) && Number.isFinite(lvKv) && lvKv > hvKv && !transformerSidesByPorts(cell, 2);
             const high = swap ? lv : hv, low = swap ? hv : lv;
             return {
                 ...transformer,
@@ -1146,8 +1160,10 @@ const updateThreeWindingTransformerConnections = (threeWindingTransformerArray, 
             // Update transformer style to black (normal state)
             updateTransformerStyle(transformerCell, 'black');
 
-            // Sort busbars by voltage and update transformer connections
-            const { highVoltage, mediumVoltage, lowVoltage } = sortBusbarsByVoltage(connectedBusbars);
+            // Sort busbars by voltage and update transformer connections (sides named by terminals stay as drawn)
+            const { highVoltage, mediumVoltage, lowVoltage } = transformerSidesByPorts(transformerCell, 3)
+                ? { highVoltage: connectedBusbars[0].name, mediumVoltage: connectedBusbars[1].name, lowVoltage: connectedBusbars[2].name }
+                : sortBusbarsByVoltage(connectedBusbars);
 
             return {
                 ...transformer,
@@ -1178,6 +1194,14 @@ const updateThreeWindingTransformerConnections = (threeWindingTransformerArray, 
 
 // Add helper function for three-winding transformer connections
 const getThreeWindingConnections = (cell) => {
+    const byPorts = transformerSidesByPorts(cell, 3);
+    if (byPorts) {
+        return {
+            hv_bus: byPorts.hv.mxObjectId.replace('#', '_'),
+            mv_bus: byPorts.mv.mxObjectId.replace('#', '_'),
+            lv_bus: byPorts.lv.mxObjectId.replace('#', '_'),
+        };
+    }
     if (!cell.edges || cell.edges.length < 3) {
         throw new Error(
             `Three Winding Transformer "${cell.id}" must be connected to exactly 3 buses (HV, MV, and LV). ` +
