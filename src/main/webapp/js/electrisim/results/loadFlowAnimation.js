@@ -497,7 +497,7 @@
 
     function setAnimationRunning(on) {
         savePref(!!on);
-        var box = document.querySelector('#' + LEGEND_ID + ' input');
+        var box = document.querySelector('#' + LEGEND_ID + ' input.lf-animate');
         if (box) box.checked = !!on;
         if (!on) {
             if (active.raf) cancelAnimationFrame(active.raf);

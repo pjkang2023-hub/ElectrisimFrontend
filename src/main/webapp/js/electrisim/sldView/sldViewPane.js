@@ -8,6 +8,8 @@
 
 const PANE_MIN = 260;
 const STORE_W = 'electrisim.sldView.width';
+import { attachFlowResults } from './flowResults.js';   // also keeps the last load flow result from startup
+
 let pane = null;
 
 const CSS = `
@@ -55,6 +57,7 @@ const CSS = `
 .sldv-svg .rubber{fill:none;stroke:#0969da;stroke-width:1.5;stroke-dasharray:5 3;vector-effect:non-scaling-stroke;pointer-events:none}
 .sldv-svg .rubber.bad{stroke:#cf222e}
 .sldv-svg .band{fill:rgba(9,105,218,.08);stroke:#0969da;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none}
+.sldv-svg .sldv-heat,.sldv-svg .sldv-flow{pointer-events:none}
 .sldv-tip{position:absolute;display:none;max-width:260px;padding:4px 8px;border-radius:4px;background:#cf222e;color:#fff;
   font-size:11px;line-height:1.35;pointer-events:none;z-index:5;box-shadow:0 2px 6px rgba(0,0,0,.2)}
 .sldv-tip.show{display:block}
@@ -96,6 +99,7 @@ const CSS = `
 `;
 
 const ICON = {
+    boxes: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="9" rx="1"/><path d="M4.5 6h7M4.5 8.5h5"/></svg>',
     fit: '<svg viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>',
     zin: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4M7 5v4"/></svg>',
     zout: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4"/></svg>',
@@ -349,6 +353,7 @@ export async function openSldView() {
         + `<button data-cmd="flipV" title="Flip the selected symbols top to bottom (V)">${ICON.flipV}</button>`
         + `<button data-cmd="align" title="Align or distribute the selected elements">${ICON.align}</button>`
         + `<button data-cmd="route" title="Route wires square around symbols: the selected wires, or the wires of the selected elements, or all wires when nothing is selected (one undo step)">${ICON.route}</button>`
+        + `<button data-cmd="boxes" title="Show or hide the result boxes (the same as View › Result Boxes; saved with the page)">${ICON.boxes}</button>`
         + `<button data-cmd="checks" title="Connectivity checks: unconnected elements, islands with no source, lines between buses of different voltage">${ICON.checks}<span class="sldv-badge" hidden></span></button>`
         + `<button data-cmd="del" title="Delete the selection with its wires (Delete)">${ICON.del}</button>`
         + `<button data-cmd="undo" title="Undo (Ctrl+Z)">${ICON.undo}</button>`
@@ -386,7 +391,19 @@ export async function openSldView() {
     }
     pane.sourceName = view.source.name;
     const checks = setupChecks(pane, view, ui);
-    view.onViewChange = () => { status(view); checks.redrawMarkers(); };
+    const flow = attachFlowResults(view);
+    pane.flow = flow;
+    // the Result boxes button follows View › Result Boxes, whichever side changes it
+    const syncBoxes = () => {
+        const a = ui.actions.get('resultBoxes');
+        const btn = pane.el.querySelector('[data-cmd="boxes"]');
+        if (btn) { btn.hidden = !a; if (a) btn.classList.toggle('on', !!a.isSelected()); }
+    };
+    syncBoxes();
+    const onBoxModel = () => setTimeout(syncBoxes, 0);       // undo, redo, the View menu
+    ui.editor.graph.getModel().addListener(mxEvent.CHANGE, onBoxModel);
+    pane.unhookBoxes = () => ui.editor.graph.getModel().removeListener(onBoxModel);
+    view.onViewChange = () => { status(view); checks.redrawMarkers(); flow.redraw(); syncBoxes(); };
     const sel = () => setTimeout(() => status(view), 0);
     ui.editor.graph.getSelectionModel().addListener(mxEvent.CHANGE, sel);
     pane.unhookSel = () => ui.editor.graph.getSelectionModel().removeListener(sel);
@@ -409,6 +426,10 @@ export async function openSldView() {
         }
         else if (cmd === 'align') toggleAlignMenu(pane, view, b);
         else if (cmd === 'checks') checks.toggleList();
+        else if (cmd === 'boxes') {
+            const a = ui.actions.get('resultBoxes');
+            if (a) { a.funct(); syncBoxes(); pane.status.textContent = a.isSelected() ? 'Result boxes shown' : 'Result boxes hidden'; }
+        }
         else if (cmd === 'simulate') showAppMenu(ui, 'insert', b, ev);
         else if (cmd === 'site') showAppMenu(ui, 'electrisimSite', b, ev);
         else if (cmd === 'route') { const n = view.routeSelection(); pane.status.textContent = n ? `Routed ${n} wire${n === 1 ? '' : 's'} (Ctrl+Z undoes it)` : 'No wires to route'; }
@@ -469,6 +490,8 @@ export function closeSldView() {
     if (pane.unhookSel) pane.unhookSel();
     if (pane.unhookRoot) pane.unhookRoot();
     if (pane.unhookChecks) pane.unhookChecks();
+    if (pane.flow) pane.flow.destroy();
+    if (pane.unhookBoxes) pane.unhookBoxes();
     const dc = ui.diagramContainer;
     dc.style.right = (px(dc.style.right) - pane.appliedWidth) + 'px';
     if (ui.tabContainer) ui.tabContainer.style.right = dc.style.right;
