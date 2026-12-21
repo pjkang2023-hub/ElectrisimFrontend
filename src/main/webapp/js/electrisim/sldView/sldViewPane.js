@@ -49,7 +49,8 @@ const CSS = `
 .sldv-svg{position:absolute;inset:0;width:100%;height:100%;outline:none;touch-action:none;user-select:none;cursor:default}
 .sldv-svg .hit{fill:transparent;stroke:transparent;stroke-width:8;pointer-events:all}
 .sldv-svg .sldv-wire .hit{fill:none;stroke-width:9;pointer-events:stroke}
-.sldv-svg .sldv-wire .ink{fill:none;stroke-linejoin:round;stroke-linecap:square;pointer-events:none;vector-effect:non-scaling-stroke}
+/* wires drawn at the symbols' own line weight (3 units), never under 1.2 screen pixels (--wire, set on zoom) */
+.sldv-svg .sldv-wire .ink{fill:none;stroke-linejoin:round;stroke-linecap:round;pointer-events:none;stroke-width:var(--wire,3px)}
 .sldv-svg line.bus{stroke-width:4;stroke-linecap:butt;pointer-events:none}
 .sldv-svg .sym{pointer-events:none}
 .sldv-svg .box{display:none;fill:#fff;stroke:#57606a;stroke-width:1}
@@ -114,6 +115,9 @@ const CSS = `
 .sldv-checklist .dot{flex:none;width:8px;height:8px;border-radius:4px;margin-top:4px;background:#bf8700}
 .sldv-checklist .dot.error{background:#cf222e}
 .sldv-checklist .empty{padding:10px 8px;color:#1a7f37}
+.sldv-checklist header .fix-all{margin-left:auto;margin-right:6px;height:20px;padding:0 8px;border:1px solid #1a7f37;border-radius:4px;background:#1f883d;color:#fff;font:inherit;font-size:11px;font-weight:600;cursor:pointer}
+.sldv-checklist .row .fix{margin-left:auto;flex:none;height:20px;padding:0 8px;border:1px solid #d0d7de;border-radius:4px;background:#f6f8fa;font:inherit;font-size:11px;cursor:pointer}
+.sldv-checklist .row .fix:hover{background:#eaeef2}
 .sldv-svg .guide{stroke:#e5534b;stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;pointer-events:none}
 .sldv-menu{position:absolute;z-index:20;background:#fff;border:1px solid #d0d7de;border-radius:6px;box-shadow:0 6px 18px rgba(31,35,40,.15);padding:4px;display:none;font-size:12px}
 .sldv-menu.show{display:block}
@@ -129,6 +133,7 @@ const ICON = {
     side: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><path d="M8 3v10"/></svg>',
     boxes: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="9" rx="1"/><path d="M4.5 6h7M4.5 8.5h5"/></svg>',
     fit: '<svg viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>',
+    print: '<svg viewBox="0 0 16 16"><path d="M4 6V2h8v4M4 12H2.5V6h11v6H12"/><rect x="4" y="9.5" width="8" height="4.5"/></svg>',
     zin: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4M7 5v4"/></svg>',
     zout: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4"/></svg>',
     route: '<svg viewBox="0 0 16 16"><path d="M2 3h5v10h7"/><circle cx="2" cy="3" r="1.2"/><circle cx="14" cy="13" r="1.2"/></svg>',
@@ -222,9 +227,13 @@ function setupChecks(pane, view, ui) {
     function redrawMarkers() { if (mod) mod.drawCheckMarkers(view, issues, view.checkLayer); }
     function renderList() {
         const err = issues.filter((i) => i.level === 'error').length;
-        const head = `<header>Checks<span>${issues.length ? `${err} error${err === 1 ? '' : 's'}, ${issues.length - err} warning${issues.length - err === 1 ? '' : 's'}` : 'none'}</span><button title="Close">✕</button></header>`;
+        const fixable = issues.filter((i) => i.fix).length;
+        const head = `<header>Checks<span>${issues.length ? `${err} error${err === 1 ? '' : 's'}, ${issues.length - err} warning${issues.length - err === 1 ? '' : 's'}` : 'none'}</span>`
+            + (fixable > 1 ? `<button class="fix-all" title="Fix all ${fixable} (one undo step)">Spread all</button>` : '')
+            + `<button class="close" title="Close">✕</button></header>`;
         list.innerHTML = head + (issues.length
-            ? issues.map((it, i) => `<div class="row${i === current ? ' on' : ''}" data-i="${i}"><span class="dot ${it.level}"></span><span>${escHtml(it.text)}</span></div>`).join('')
+            ? issues.map((it, i) => `<div class="row${i === current ? ' on' : ''}" data-i="${i}"><span class="dot ${it.level}"></span><span>${escHtml(it.text)}</span>`
+                + (it.fix ? `<button class="fix" data-fix="${i}" title="Fix it (one undo step)">${escHtml(it.fix.label)}</button>` : '') + '</div>').join('')
             : '<div class="empty">No connectivity problems found.</div>');
     }
     function show(i) {
@@ -243,7 +252,29 @@ function setupChecks(pane, view, ui) {
         if (listOn) renderList();
     }
     list.addEventListener('click', (ev) => {
-        if (ev.target.closest('header button')) { toggleList(false); return; }
+        if (ev.target.closest('header button.fix-all')) {
+            // every fix in one undo step; each looks at the diagram again before it moves anything
+            const model = ui.editor.graph.getModel();
+            let failed = 0;
+            model.beginUpdate();
+            try { for (const it of issues) if (it.fix && it.fix.run(view) === false) failed++; } finally { model.endUpdate(); }
+            list.querySelectorAll('button.fix, button.fix-all').forEach((b) => { b.disabled = true; });
+            if (!timer) timer = setTimeout(run, 300);
+            if (failed) setTimeout(() => { pane.status.textContent = `${failed} could not move: no free spot on the bus (make it longer, then try again)`; }, 400);
+            return;
+        }
+        if (ev.target.closest('header button.close')) { toggleList(false); return; }
+        const fb = ev.target.closest('button.fix');
+        if (fb) {
+            const it = issues[+fb.getAttribute('data-fix')];
+            if (it && it.fix) {
+                const ok = it.fix.run(view) !== false;
+                list.querySelectorAll('button.fix').forEach((b) => { b.disabled = true; });   // until the list is checked again
+                if (!timer) timer = setTimeout(run, 300);
+                if (!ok) setTimeout(() => { pane.status.textContent = 'No free spot on the bus for it: make the bus longer, then try again'; }, 400);
+            }
+            return;
+        }
         const row = ev.target.closest('.row');
         if (row) show(+row.getAttribute('data-i'));
     });
@@ -415,6 +446,7 @@ export async function openSldView() {
         + '<span class="sep"></span>'
         + '<input class="sldv-find" type="search" placeholder="Find element" title="Find an element by name and centre it">'
         + `<button data-cmd="fit" title="Fit to window (F, or double-click the background)">${ICON.fit}</button>`
+        + `<button data-cmd="print" title="Print / export: the drawing on an A4-A0 sheet with a title block, to print, PDF or SVG (Ctrl+P)">${ICON.print}</button>`
         + `<button data-cmd="zin" title="Zoom in (+)">${ICON.zin}</button>`
         + `<button data-cmd="zout" title="Zoom out (-)">${ICON.zout}</button>`
         + `<button data-cmd="rot" title="Rotate selection 90° (R; Shift+R the other way)">${ICON.rot}</button>`
@@ -487,8 +519,9 @@ export async function openSldView() {
         if (!b) return;
         const cmd = b.getAttribute('data-cmd');
         // Keys (Ctrl+Z, Delete, R ...) go to the view, not to the button just clicked.
-        if (cmd !== 'close' && cmd !== 'simulate' && cmd !== 'site') setTimeout(() => view.svg && view.svg.focus({ preventScroll: true }), 0);
+        if (cmd !== 'close' && cmd !== 'simulate' && cmd !== 'site' && cmd !== 'print') setTimeout(() => view.svg && view.svg.focus({ preventScroll: true }), 0);
         if (cmd === 'fit') view.fit();
+        else if (cmd === 'print') openSheet(ui, view);
         else if (cmd === 'zin') view.zoom(1.25);
         else if (cmd === 'zout') view.zoom(0.8);
         else if (cmd === 'rot') view.rotateSelection(90);
@@ -559,6 +592,18 @@ export async function openSldView() {
     return view;
 }
 
+/** The Print / export dialog for the new view (sheet.js loads on first use). */
+async function openSheet(ui, view) {
+    const m = await import('./sheet.js');
+    if (!document.getElementById('sldv-sheet-css')) {
+        const st = document.createElement('style');
+        st.id = 'sldv-sheet-css';
+        st.textContent = m.SHEET_CSS;
+        document.head.appendChild(st);
+    }
+    m.openSheetDialog(view, ui);
+}
+
 /** Full window (true) or side by side (false); remembered in this browser. */
 export async function setFull(on) {
     const ui = editorUi();
@@ -614,6 +659,16 @@ function install() {
         else setFull(true);
     });
     full.label = 'New SLD Editor (full window)';
+    // In full-window mode the app's Print (File > Print, Ctrl+P) prints the new view, not the hidden canvas.
+    const printAct = ui.actions.get('print');
+    if (printAct && !printAct._sldv) {
+        const base = printAct.funct;
+        printAct.funct = function () {
+            if (pane && pane.full && pane.view) return openSheet(ui, pane.view);
+            return base.apply(this, arguments);
+        };
+        printAct._sldv = true;
+    }
     full.setToggleAction(true);
     full.setSelectedCallback(() => !!(pane && pane.full));
     const view = ui.menus.get('view');
