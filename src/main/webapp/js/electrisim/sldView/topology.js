@@ -155,7 +155,7 @@ function topOf(model, cell) {
 /** Paint the view's wires and busbars (inline styles, so a printed copy keeps them); mode 'off' clears. */
 export function paintTopology(view, topo) {
     for (const n of view.nodes.values()) {
-        const c = topo.colour.get(n.item.id);
+        const c = topo.colour.get(n.item.cell ? n.item.cell.id : n.item.id);   // network id (sub-diagrams too)
         const els = n.item.kind === 'wire' ? n.el.querySelectorAll(':scope > .ink') : n.el.querySelectorAll('line.bus');
         for (const el of els) {
             el.style.stroke = c ? c.stroke : '';

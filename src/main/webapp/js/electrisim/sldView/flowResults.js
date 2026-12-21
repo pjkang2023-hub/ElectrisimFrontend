@@ -78,14 +78,14 @@ function voltageRgb(vm) {
 }
 
 function centreOf(view, cell) {
-    const n = cell && view.nodes.get(cell.id);
+    const n = cell && view.nodeOf(cell.id);
     if (!n || !n.item) return null;
     const it = n.item;
     return { x: it.x + it.w / 2, y: it.y + it.h / 2 };
 }
 
 function wirePoints(view, edge) {
-    const n = edge && view.nodes.get(edge.id);
+    const n = edge && view.nodeOf(edge.id);
     const pts = n && n.item && n.item.points;
     return pts && pts.length >= 2 ? pts.map((p) => ({ x: p.x, y: p.y })) : null;
 }

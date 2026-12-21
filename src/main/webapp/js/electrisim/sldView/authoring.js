@@ -7,6 +7,7 @@
  * elements a drop or a connection there would make.
  */
 
+import { refsTo } from './subDiagrams.js';
 import { checkConnection } from './ports.js';
 import { routeEdge } from './router.js';
 import { placeBay } from './bays.js';
@@ -111,7 +112,15 @@ export function deleteSelection(view) {
     const cells = graph.getDeletableCells(graph.getSelectionCells().map((c) => view.topLevel(c)));
     if (!cells.length) return;
     graph.escape && graph.escape();
-    graph.deleteCells(cells, true);
+    // in a sub-diagram the selection is its references: deleting them only takes the elements off it
+    const refs = view.source.sub ? [] : refsTo(view.model, cells);
+    view.model.beginUpdate();
+    try {
+        graph.deleteCells(cells, true);
+        if (refs.length) graph.deleteCells(refs, false);   // a deleted element leaves every diagram
+    } finally {
+        view.model.endUpdate();
+    }
 }
 
 /** Paste, then put what was pasted under the pointer (one undo step). */
