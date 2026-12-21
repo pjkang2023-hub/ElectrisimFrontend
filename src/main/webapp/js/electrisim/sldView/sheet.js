@@ -148,6 +148,10 @@ export function drawingMarkup(view, { results = 'key', flow = true } = {}) {
             if (!c.visible || !c.text || c.kind === 'fault') continue;
             if (c.kind === 'result') { if (results !== 'off') tagAt(c, false, n.box); continue; }
             if (c.kind !== 'label' || CONTROL_TYPES.has(it.type)) continue;
+            if (c.anchor && it.kind !== 'wire') {   // beside its element (bus names): reads away from the point, centred on it
+                texts.push({ kind: 'label', lines: c.text.split('\n'), ax: c.x + (c.anchor === 'end' ? -2 : 2), ay: c.y, anchor: c.anchor, owner: n.box });
+                continue;
+            }
             const top = it.kind === 'wire' ? c.y - 6 : c.y + (c.h ? c.h / 2 - 6 : -2);
             texts.push({ kind: 'label', lines: c.text.split('\n'), ax: it.kind === 'wire' ? c.x : c.x + (c.w || 0) / 2, ay: top, owner: it.kind === 'wire' ? null : n.box });
         }
@@ -202,7 +206,9 @@ export function sheetSvg(view, opts) {
         const p = P(t.ax, t.ay);
         const owner = t.owner ? obstacles[d.shapes.indexOf(t.owner)] : null;
         const poly = t.poly ? t.poly.map((q) => P(q.x, q.y)) : null;
-        return { ...t, fs, lh, w, h, px: p.x, py: p.y, x0: p.x - w / 2, y0: t.kind === 'tag' ? p.y - h / 2 : p.y, ownerBox: owner, polyP: poly };
+        const x0 = t.anchor === 'end' ? p.x - w : t.anchor === 'start' ? p.x : p.x - w / 2;
+        const y0 = t.kind === 'tag' || t.anchor ? p.y - h / 2 : p.y;
+        return { ...t, fs, lh, w, h, px: p.x, py: p.y, x0, y0, ownerBox: owner, polyP: poly };
     });
     placeTexts(items, obstacles, segments, { x: ax - 3, y: ay - 3, w: aw + 6, h: ah + tbH + 6 });
     let textSvg = '';

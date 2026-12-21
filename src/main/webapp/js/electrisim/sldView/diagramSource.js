@@ -128,6 +128,10 @@ export class PrimaryDiagramSource {
             const t = shapeOf(ch);
             if (t && t !== 'Result' && t !== 'FaultMarker') continue;   // nested elements are not drawn as text
             const cb = this.bounds(ch);
+            const cs = styleMap(ch.style);
+            // A name pinned to a point beside its element (bus names: the bar's left end, align=right) reads
+            // away from that point and is centred on it vertically, as the old canvas draws it.
+            const side = !cb.w && !cb.h && (cs.align === 'right' ? 'end' : cs.align === 'left' ? 'start' : null);
             children.push({
                 kind: t === 'Result' ? 'result' : (t === 'FaultMarker' ? 'fault' : 'label'),
                 id: ch.id,
@@ -135,7 +139,8 @@ export class PrimaryDiagramSource {
                 x: cb.x, y: cb.y, w: cb.w, h: cb.h,
                 text: cellText(this.graph, ch),
                 visible: this.model.isVisible(ch),
-                style: styleMap(ch.style),
+                style: cs,
+                anchor: side || null,
             });
         }
         return {
