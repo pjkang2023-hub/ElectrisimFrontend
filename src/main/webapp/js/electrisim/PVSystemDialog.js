@@ -1093,7 +1093,7 @@ export class PVSystemDialog extends Dialog {
             }
 
             input.id = param.id;
-            this.inputs.set(param.id, input);
+            this.registerInput(param.id, input);
             rightColumn.appendChild(input);
 
             parameterRow.appendChild(leftColumn);
@@ -1343,7 +1343,7 @@ export class PVSystemDialog extends Dialog {
             if (param.min !== undefined) input.min = param.min;
             if (param.max !== undefined) input.max = param.max;
 
-            this.inputs.set(param.id, input);
+            this.registerInput(param.id, input);
             rightColumn.appendChild(input);
 
             parameterRow.appendChild(leftColumn);
@@ -1409,6 +1409,21 @@ export class PVSystemDialog extends Dialog {
         inactiveContents.forEach(inactiveContent => {
             inactiveContent.style.display = 'none';
         });
+    }
+
+    /** One parameter can sit on two tabs (irradiance: snapshot and time-dependent). The copies follow each other,
+     *  so whichever is edited is the one saved: the map holds the last registered copy, which was otherwise
+     *  read back unchanged. */
+    registerInput(id, input) {
+        const prev = this.inputs.get(id);
+        if (prev && prev !== input && 'value' in prev && 'value' in input) {
+            const mirror = (from, to) => ['input', 'change'].forEach((ev) => from.addEventListener(ev, () => {
+                if (to.value !== from.value) to.value = from.value;
+            }));
+            mirror(prev, input);
+            mirror(input, prev);
+        }
+        this.inputs.set(id, input);
     }
 
     getFormValues() {
