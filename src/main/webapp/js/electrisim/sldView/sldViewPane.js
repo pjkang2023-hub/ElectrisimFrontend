@@ -202,6 +202,29 @@ function toggleAlignMenu(pane, view, btn) {
     m.classList.remove('show');
 }
 
+/** Save the selection as one of your bays: asks for its name, then adds it to the palette. */
+function saveBay(ui, view, pane) {
+    const n = view.graph.getSelectionCount();
+    if (!n) { pane.status.textContent = 'Select the elements and wires of a bay first, then click Save selection as a bay'; return; }
+    const done = (name) => {
+        name = String(name || '').trim();
+        if (!name) return;
+        import('./bays.js').then((m) => {
+            const r = m.saveSelectionAsBay(view, name);
+            if (!r.ok) { pane.status.textContent = r.reason; return; }
+            pane.palette.refreshBays();
+            pane.status.textContent = `Saved the bay "${name}": ${r.n} element${r.n === 1 ? '' : 's'}, ${r.wires} wire${r.wires === 1 ? '' : 's'} (kept in this browser)`;
+        });
+    };
+    if (typeof window.FilenameDialog === 'function') {
+        const dlg = new window.FilenameDialog(ui, 'My bay', 'Save', done, 'Bay name');
+        ui.showDialog(dlg.container, 320, 90, true, true);
+        dlg.init();
+    } else {
+        done(window.prompt('Bay name', 'My bay'));
+    }
+}
+
 const STORE_TOPO = 'electrisim.sldView.topo';
 
 /** Topology colouring: the mode is remembered in this browser; a legend sits in the view's corner. */
@@ -546,6 +569,8 @@ export async function openSldView() {
         pane.palette = buildPalette(el.querySelector('.sldv-body'), {
             onDragStart: (entry, ev, href) => view.startPaletteDrag(entry, ev, href),
             onArm: (entry) => view.arm(entry),
+            onSaveBay: () => saveBay(ui, view, pane),
+            onRemoveBay: (name) => import('./bays.js').then((m) => { m.removeUserBay(name); pane.palette.refreshBays(); pane.status.textContent = `Removed the bay "${name}"`; }),
         });
         el.querySelector('.sldv-body').insertBefore(pane.palette.el, pane.host);
         view.onArmChange = (entry) => { if (!entry) pane.palette.disarm(); status(view); };
