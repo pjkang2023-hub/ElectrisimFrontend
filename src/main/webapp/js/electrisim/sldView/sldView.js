@@ -109,9 +109,10 @@ export class SldView {
         this.svg.innerHTML = '<defs><pattern id="sldv-grid" width="10" height="10" patternUnits="userSpaceOnUse">'
             + '<path d="M10 0H0V10" fill="none" stroke="#eef0f3" stroke-width="0.5"/></pattern></defs>'
             + '<g class="sldv-root"><rect class="sldv-gridbg" x="-100000" y="-100000" width="200000" height="200000" fill="url(#sldv-grid)"/>'
-            + '<g class="sldv-wires"></g><g class="sldv-elements"></g><g class="sldv-overlay"></g><g class="sldv-ports"></g></g>';
+            + '<g class="sldv-wires"></g><g class="sldv-elements"></g><g class="sldv-overlay"></g><g class="sldv-checks"></g><g class="sldv-ports"></g></g>';
         host.appendChild(this.svg);
         this.portLayer = this.svg.querySelector('.sldv-ports');
+        this.checkLayer = this.svg.querySelector('.sldv-checks');
         this.tip = document.createElement('div');
         this.tip.className = 'sldv-tip';
         host.appendChild(this.tip);
