@@ -7,6 +7,7 @@
  */
 
 import { IEC_SYMBOLS } from '../sldStyle.js';
+import { symbolFile } from './symbolSet.js';
 import { CONTROLS, CONTROL_ENGINE, controlIcon, ANNOTATIONS, annotIcon } from './annot.js';
 import { bayEntries, bayIcon } from './bays.js';
 
@@ -187,6 +188,7 @@ export function buildPalette(host, { onDragStart, onArm, onSaveBay, onRemoveBay 
     const list = el.querySelector('.sldv-pal-list');
     const tiles = [];
     let armed = null;
+    let symSet = 'iec';
 
     for (const g of readCatalog()) {
         const h = document.createElement('h4');
@@ -210,7 +212,7 @@ export function buildPalette(host, { onDragStart, onArm, onSaveBay, onRemoveBay 
                 t.style.setProperty('--c', ctl[0]);
             } else if (e.annot) t.innerHTML = annotIcon(e.annot);
             else if (e.type === 'Bus' || e.type === 'DC Bus') t.innerHTML = `<span class="bar${e.type === 'DC Bus' ? ' dc' : ''}"></span>`;
-            else if (href) t.innerHTML = `<img src="${href}" alt="">`;
+            else if (href) { t.innerHTML = `<img src="${symbolFile(href, symSet)}" alt="">`; t.dataset.href = href; }
             else t.innerHTML = `<span class="txt">${e.title.replace(/[<>&]/g, '')}</span>`;
             if (eng) t.insertAdjacentHTML('beforeend', `<span class="eng ${e.engine}">${eng.mark}</span>`);
             grid.appendChild(t);
@@ -288,6 +290,11 @@ export function buildPalette(host, { onDragStart, onArm, onSaveBay, onRemoveBay 
         el,
         disarm() { armed = null; tiles.forEach((x) => x.el.classList.remove('armed')); },
         refreshBays() { renderBays(); },
+        /** Draw the tiles in the diagram's symbol set ('iec' or 'ansi'). */
+        setSymbolSet(set) {
+            symSet = set;
+            for (const img of el.querySelectorAll('.sldv-tile[data-href] img')) img.src = symbolFile(img.parentNode.dataset.href, set);
+        },
         toggle(open) { el.classList.toggle('closed', open === undefined ? !el.classList.contains('closed') : !open); },
     };
 }

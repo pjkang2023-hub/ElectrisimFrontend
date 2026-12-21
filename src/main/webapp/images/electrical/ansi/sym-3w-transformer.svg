@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-45 -45 90 95">
+<g fill="none" stroke="#1a1a2e" stroke-width="4.75" stroke-linecap="butt" stroke-linejoin="round">
+<line x1="-42" y1="-8" x2="-14" y2="-8"/><path d="M-10 -20 a4 4 0 0 0 0 8 a4 4 0 0 0 0 8 a4 4 0 0 0 0 8" stroke-width="2.8"/><path d="M10 -20 a4 4 0 0 1 0 8 a4 4 0 0 1 0 8 a4 4 0 0 1 0 8" stroke-width="2.8"/><line x1="14" y1="-8" x2="42" y2="-8"/><path d="M-12 12 a4 4 0 0 0 8 0 a4 4 0 0 0 8 0 a4 4 0 0 0 8 0" stroke-width="2.8"/><line x1="0" y1="16" x2="0" y2="42"/><polyline points="-4,-22 -4,6 4,6 4,-22" stroke-width="1.8"/>
+</g>
+</svg>

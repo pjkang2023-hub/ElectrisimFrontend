@@ -22,6 +22,7 @@ const STORE_FULL = 'electrisim.sldView.full';
 /** Full window unless this browser chose the old canvas ('0'): the default start. */
 const fullSaved = () => { try { return localStorage.getItem(STORE_FULL) !== '0'; } catch (e) { return true; } };
 const saveFull = (on) => { try { localStorage.setItem(STORE_FULL, on ? '1' : '0'); } catch (e) { /* storage blocked */ } };
+import { writeSymbolSet } from './symbolSet.js';
 import { setupLayers, LAYERS_CSS } from './layers.js';
 import { attachFlowResults } from './flowResults.js';   // also keeps the last load flow result from startup
 
@@ -40,6 +41,7 @@ const CSS = `
 .sldv-bar{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:4px 6px;border-bottom:1px solid #d0d7de;background:#f6f8fa;flex:none}
 .sldv-title{font-weight:600;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sldv-title small{font-weight:400;color:#57606a;margin-left:6px}
+.sldv-bar button.sym-set{width:auto;min-width:34px;padding:0 4px;font:600 10.5px/1 system-ui,sans-serif;letter-spacing:.02em}
 .sldv-bar button{border:1px solid transparent;background:none;border-radius:4px;width:26px;height:24px;padding:0;cursor:pointer;color:#1f2328;
   display:inline-flex;align-items:center;justify-content:center}
 .sldv-bar button:hover{background:#eaeef2;border-color:#d0d7de}
@@ -540,6 +542,7 @@ export async function openSldView() {
         + `<button data-cmd="fault" title="Short circuit at the selected buses: opens Short Circuit on User Selection with them ticked">${ICON.fault}</button>`
         + `<button data-cmd="boxes" title="Show or hide the result boxes (the same as View › Result Boxes; saved with the page)">${ICON.boxes}</button>`
         + `<button data-cmd="layers" title="Layers: show, hide or lock them, choose where new elements go, move the selection (saved with the drawing)">${ICON.layers}</button>`
+        + `<button data-cmd="symset" class="sym-set" title="Symbols: IEC 60617 or ANSI / IEEE 315 (drawing only; saved with the drawing, one undo step)">IEC</button>`
         + `<button data-cmd="topo" title="Colour by: voltage level, island, or energised / de-energised, worked out from the connections">${ICON.topo}</button>`
         + `<button data-cmd="checks" title="Connectivity checks: unconnected elements, islands with no source, lines between buses of different voltage">${ICON.checks}<span class="sldv-badge" hidden></span></button>`
         + `<button data-cmd="del" title="Delete the selection with its wires (Delete)">${ICON.del}</button>`
@@ -577,11 +580,19 @@ export async function openSldView() {
         });
         el.querySelector('.sldv-body').insertBefore(pane.palette.el, pane.host);
         view.onArmChange = (entry) => { if (!entry) pane.palette.disarm(); status(view); };
+        pane.palette.setSymbolSet(view.symbolSet);
         setTimeout(() => view.cull(), 0);
     } catch (e) {
         console.error('SLD view: palette not available', e);
     }
     pane.sourceName = view.source.name;
+    const showSet = (set) => {
+        const sb = el.querySelector('[data-cmd="symset"]');
+        if (sb) { sb.textContent = set === 'ansi' ? 'ANSI' : 'IEC'; sb.classList.toggle('on', set === 'ansi'); }
+        if (pane.palette) pane.palette.setSymbolSet(set);
+    };
+    view.onSymbolSet = showSet;
+    showSet(view.symbolSet);
     const checks = setupChecks(pane, view, ui);
     setupTopo(pane, view);
     const layersPanel = setupLayers(pane, view, ui);
@@ -623,6 +634,13 @@ export async function openSldView() {
         else if (cmd === 'checks') { layersPanel.toggle(false); checks.toggleList(); }
         else if (cmd === 'layers') { checks.toggleList(false); layersPanel.toggle(); }
         else if (cmd === 'topo') toggleTopoMenu(pane, view, b);
+        else if (cmd === 'symset') {
+            const next = view.symbolSet === 'ansi' ? 'iec' : 'ansi';
+            const model = ui.editor.graph.getModel();
+            model.beginUpdate();
+            try { writeSymbolSet(model, next); } finally { model.endUpdate(); }
+            pane.status.textContent = `Symbols: ${next === 'ansi' ? 'ANSI / IEEE 315' : 'IEC 60617'} (Ctrl+Z goes back)`;
+        }
         else if (cmd === 'fault') faultOnSelection(ui, pane);
         else if (cmd === 'full' || cmd === 'side') setFull(cmd === 'full');
         else if (cmd === 'copilot' && window.electrisimCopilotToggle) window.electrisimCopilotToggle();
