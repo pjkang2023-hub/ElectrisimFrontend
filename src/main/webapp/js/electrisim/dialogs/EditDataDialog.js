@@ -4455,6 +4455,51 @@ export class EditDataDialog {
     
 }
 
+/**
+ * Write path through the model (SLD plan §2, phase 0).
+ *
+ * Each data window saves through one apply<Type>Values method, which writes attributes straight
+ * onto cell.value. That raised no model change, so the edit could not be undone and other views
+ * of the model (the new SLD view) never heard of it. Here every apply<Type>Values runs against a
+ * copy of the value, and the result goes in with model.setValue inside one model update: one
+ * undoable edit, one change event. The windows themselves are unchanged.
+ */
+function commitThroughModel(original) {
+    return function (...args) {
+        const cell = this.cell;
+        const model = this.ui?.editor?.graph?.getModel?.();
+        if (!cell || !model || this._valueCommitActive) {
+            return original.apply(this, args);
+        }
+        const before = cell.value;
+        const working = (before && typeof before.cloneNode === 'function') ? before.cloneNode(true) : before;
+        cell.value = working;
+        this._valueCommitActive = true;
+        model.beginUpdate();
+        try {
+            return original.apply(this, args);
+        } finally {
+            const after = cell.value;
+            cell.value = before;   // put the old value back, so the model records the change
+            this._valueCommitActive = false;
+            try {
+                const same = before && after && typeof before.isEqualNode === 'function' && before.isEqualNode(after);
+                if (after !== before && !same) {
+                    model.setValue(cell, after);
+                }
+            } finally {
+                model.endUpdate();
+            }
+        }
+    };
+}
+
+for (const name of Object.getOwnPropertyNames(EditDataDialog.prototype)) {
+    if (/^apply[A-Za-z0-9]*Values$/.test(name) && typeof EditDataDialog.prototype[name] === 'function') {
+        EditDataDialog.prototype[name] = commitThroughModel(EditDataDialog.prototype[name]);
+    }
+}
+
 // Set default help link
 EditDataDialog.placeholderHelpLink = 'https://pandapower.readthedocs.io/en/v3.4.0/elements.html';
 

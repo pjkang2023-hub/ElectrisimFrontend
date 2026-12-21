@@ -43,7 +43,7 @@ const SYMBOLS = {
 };
 
 // Hanging devices along a bar, in this order.
-const DEVICE_RANK = {
+export const DEVICE_RANK = {
     'External Grid': 0, 'Generator': 1, 'Static Generator': 2, 'Wind Turbine': 2, 'PVSystem': 2,
     'Asymmetric Static Generator': 2, 'Storage': 3, 'Load': 4, 'Asymmetric Load': 4, 'Motor': 5,
     'Shunt Reactor': 6, 'Capacitor': 6, 'SVC': 6,
@@ -56,18 +56,18 @@ const DEFAULT_LABELS = new Set([
     'Transformer', 'Three Winding Transformer', 'Impedance', 'Ward', 'Extended Ward',
 ]);
 
-function shapeOf(cell) {
+export function shapeOf(cell) {
     const m = /(?:^|;)shapeELXXX=([^;]+)/.exec(String((cell && cell.style) || ''));
     return m ? m[1] : '';
 }
 
-function attr(cell, name) {
+export function attr(cell, name) {
     const v = cell && cell.value;
     return v && typeof v.getAttribute === 'function' ? v.getAttribute(name) : null;
 }
 
 /** Set (or with null remove) style keys, keeping every other key as it was. */
-function setStyleKeys(style, keys) {
+export function setStyleKeys(style, keys) {
     let parts = String(style || '').split(';').filter((p) => p !== '');
     Object.keys(keys).forEach((key) => {
         parts = parts.filter((p) => p.split('=')[0] !== key);
@@ -76,12 +76,12 @@ function setStyleKeys(style, keys) {
     return parts.join(';');
 }
 
-function point(x, y) {
+export function point(x, y) {
     return typeof mxPoint !== 'undefined' ? new mxPoint(x, y) : { x, y };
 }
 
 /** A pin at fractions (fx, fy) of a cell, in diagram coordinates, after its rotation. */
-function pinAt(geo, fx, fy, rotation) {
+export function pinAt(geo, fx, fy, rotation) {
     const cx = geo.x + geo.width / 2;
     const cy = geo.y + geo.height / 2;
     const dx = geo.x + geo.width * fx - cx;
@@ -96,14 +96,14 @@ function pinAt(geo, fx, fy, rotation) {
 const PINNED = new Set(['VSC', 'B2B VSC', 'Solid-State Transformer', 'DC/DC Converter', 'DC Line', 'DC Diode', 'PCS',
     'Load DC', 'Source DC', 'DC Capacitor', 'Battery', 'Supercapacitor', 'Flywheel', 'SOFC', 'PV Array',
     'Grounding Transformer']);
-const BUS_SHAPES = new Set(['Bus', 'DC Bus']);
+export const BUS_SHAPES = new Set(['Bus', 'DC Bus']);
 const SWITCH_SHAPES = new Set(['Switch', 'DC Breaker']);
 // Room between two bars on a row for the tie drawn between them, by what is on it.
 const TIE_ROOM = { coupler: 150, edge: 110, vertex: 150 };
 const TIE_SWITCH_ROOM = 80;
 
 /** The pin an edge uses on a cell, as {fx, fy}, or null when it floats. */
-function pinOf(edge, cell) {
+export function pinOf(edge, cell) {
     const style = String((edge && edge.style) || '');
     const side = edge.source === cell ? 'exit' : 'entry';
     const x = new RegExp(`(?:^|;)${side}X=([-0-9.]+)`).exec(style);
@@ -127,7 +127,7 @@ function neighbours(model, cell) {
  * Read the network back from the drawing.
  * @returns {{buses, devices, branches, switches}} or null when there is nothing to lay out
  */
-function readNetwork(graph, parent) {
+export function readNetwork(graph, parent) {
     const model = graph.getModel();
     const vertices = graph.getChildCells(parent, true, false) || [];
     const edges = graph.getChildCells(parent, false, true) || [];
@@ -172,6 +172,8 @@ function readNetwork(graph, parent) {
     });
     // A line drawn as an edge straight from bus to bus.
     edges.forEach((edge) => {
+        // Not a line study's result label, drawn as an invisible edge between the same two bars.
+        if (shapeOf(edge) === 'Result') return;
         if (isBus(edge.source) && isBus(edge.target) && edge.source !== edge.target) {
             branches.push({ kind: 'edge', cell: edge, terms: [
                 { bus: edge.source, legs: [edge], sw: null }, { bus: edge.target, legs: [edge], sw: null }] });
@@ -836,16 +838,44 @@ export function tidyResultBoxes(graph, parent) {
     const s = view.scale || 1;
     const rect = (st) => ({ x: st.x, y: st.y, w: st.width, h: st.height });
     const boxes = [];
-    const obstacles = [];
+    // obstacles: symbols and bars, the wires (as thin strips) and the labels of names; kept in a grid of cells
+    const CELL = 160 * s;
+    const grid = new Map();
+    const addObstacle = (o) => {
+        for (let gx = Math.floor(o.x / CELL); gx <= Math.floor((o.x + o.w) / CELL); gx++) {
+            for (let gy = Math.floor(o.y / CELL); gy <= Math.floor((o.y + o.h) / CELL); gy++) {
+                const k = gx + ',' + gy;
+                if (!grid.has(k)) grid.set(k, []);
+                grid.get(k).push(o);
+            }
+        }
+    };
+    const labelBox = (st) => {
+        const b = st && st.text && st.text.boundingBox;
+        return b && b.width > 0 && b.height > 0 ? { x: b.x, y: b.y, w: b.width, h: b.height } : null;
+    };
     const visit = (cell, top) => {
         const n = model.getChildCount(cell);
         for (let i = 0; i < n; i++) {
             const child = model.getChildAt(cell, i);
             const st = view.getState(child);
-            if (isResultBox(model.getStyle(child))) {
+            const style = model.getStyle(child);
+            if (isResultBox(style)) {
                 if (st && st.width > 0 && st.height > 0) boxes.push({ cell: child, r: rect(st) });
-            } else if (top && model.isVertex(child) && st && st.width > 0 && st.height > 0) {
-                obstacles.push(rect(st));
+            } else if (st && model.isEdge(child)) {
+                const pts = st.absolutePoints || [];
+                const shown = !/(?:^|;)(?:opacity=0|strokeColor=none)(?:;|$)/.test(String(style || '')) && shapeOf(child) !== 'Result';
+                if (shown) {
+                    for (let k = 1; k < pts.length; k++) {
+                        const a = pts[k - 1], b = pts[k];
+                        if (!a || !b) continue;
+                        addObstacle({ x: Math.min(a.x, b.x) - 1, y: Math.min(a.y, b.y) - 1, w: Math.abs(a.x - b.x) + 2, h: Math.abs(a.y - b.y) + 2 });
+                    }
+                }
+            } else if (st && model.isVertex(child)) {
+                if (top && st.width > 0 && st.height > 0) addObstacle(rect(st));
+                const lb = labelBox(st);
+                if (lb && !isResultBox(style)) addObstacle(lb);
             }
             visit(child, false);
         }
@@ -853,23 +883,32 @@ export function tidyResultBoxes(graph, parent) {
     visit(parent, true);
     if (!boxes.length) return;
     const pad = 4 * s;
-    const hits = (r, list) => list.some((o) => r.x < o.x + o.w + pad && r.x + r.w + pad > o.x
-        && r.y < o.y + o.h + pad && r.y + r.h + pad > o.y);
+    const hits = (r) => {
+        const seen = new Set();
+        for (let gx = Math.floor((r.x - pad) / CELL); gx <= Math.floor((r.x + r.w + pad) / CELL); gx++) {
+            for (let gy = Math.floor((r.y - pad) / CELL); gy <= Math.floor((r.y + r.h + pad) / CELL); gy++) {
+                const list = grid.get(gx + ',' + gy);
+                if (!list) continue;
+                for (const o of list) {
+                    if (seen.has(o)) continue;
+                    seen.add(o);
+                    if (r.x < o.x + o.w + pad && r.x + r.w + pad > o.x && r.y < o.y + o.h + pad && r.y + r.h + pad > o.y) return true;
+                }
+            }
+        }
+        return false;
+    };
     const steps = [];
-    for (let dx = -10; dx <= 10; dx++) {
-        for (let dy = -14; dy <= 14; dy++) steps.push({ dx: dx * 24 * s, dy: dy * 18 * s });
+    for (let dx = -12; dx <= 12; dx++) {
+        for (let dy = -16; dy <= 16; dy++) steps.push({ dx: dx * 12 * s, dy: dy * 12 * s });
     }
     steps.sort((a, b) => Math.hypot(a.dx, a.dy) - Math.hypot(b.dx, b.dy));
     boxes.sort((a, b) => a.r.y - b.r.y || a.r.x - b.r.x);
-    const placed = [];
     model.beginUpdate();
     try {
         boxes.forEach((box) => {
-            const step = steps.find(({ dx, dy }) => {
-                const r = { x: box.r.x + dx, y: box.r.y + dy, w: box.r.w, h: box.r.h };
-                return !hits(r, obstacles) && !hits(r, placed);
-            }) || { dx: 0, dy: 0 };
-            placed.push({ x: box.r.x + step.dx, y: box.r.y + step.dy, w: box.r.w, h: box.r.h });
+            const step = steps.find(({ dx, dy }) => !hits({ x: box.r.x + dx, y: box.r.y + dy, w: box.r.w, h: box.r.h })) || { dx: 0, dy: 0 };
+            addObstacle({ x: box.r.x + step.dx, y: box.r.y + step.dy, w: box.r.w, h: box.r.h });
             if (!step.dx && !step.dy) return;
             const geo = model.getGeometry(box.cell);
             if (!geo) return;
@@ -934,7 +973,7 @@ export function installResultBoxTidy(graph) {
  * Result boxes beside their connection rather than on it: centred, they hid
  * the line and the symbol at its end, and so did the results that fill them.
  */
-function placeResultBoxesBeside(graph, parent) {
+export function placeResultBoxesBeside(graph, parent) {
     const model = graph.getModel();
     // Where an edge meets a cell: its docking pin if it has one, else the
     // centre. A bar's centre can be far along it from where a drop lands.
@@ -1033,3 +1072,82 @@ function labelWithNames(graph, cells) {
         }
     });
 }
+
+/**
+ * Move elements onto the grid as one block: the selection if there is one, otherwise the whole drawing, all by
+ * the same step, so its top-left corner lands on a grid point. Each element snapped on its own would move by its
+ * own amount (a symbol's pin is at its middle, 22 px into a 44 px symbol, not on a grid line) and every straight
+ * wire would lean. Labels and result boxes hang off their element and follow it; connections do not change.
+ */
+export function snapToGrid(graph, parent) {
+    const model = graph.getModel();
+    const size = graph.gridSize || 10;
+    const selected = graph.getSelectionCells().filter((c) => model.isVertex(c) && model.getParent(c) === parent);
+    const cells = (selected.length ? selected : graph.getChildVertices(parent)).filter((cell) => {
+        const geo = model.getGeometry(cell);
+        return geo && !geo.relative && !isResultBox(model.getStyle(cell));
+    });
+    if (!cells.length) return 0;
+    const x0 = Math.min(...cells.map((c) => model.getGeometry(c).x));
+    const y0 = Math.min(...cells.map((c) => model.getGeometry(c).y));
+    const dx = Math.round(x0 / size) * size - x0, dy = Math.round(y0 / size) * size - y0;
+    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return 0;
+    const ids = new Set(cells.map((c) => c.id));
+    cells.forEach((cell) => {
+        const g = model.getGeometry(cell).clone();
+        g.x += dx; g.y += dy;
+        model.setGeometry(cell, g);
+    });
+    // a wire's bends move with the block when both its ends are in it
+    (graph.getChildEdges(parent) || []).forEach((e) => {
+        const g = model.getGeometry(e);
+        if (!g || !g.points || !g.points.length) return;
+        const inBlock = (c) => c && (ids.has(c.id) || (c.parent && ids.has(c.parent.id)));
+        if (!(inBlock(e.source) && inBlock(e.target))) return;
+        const n = g.clone();
+        n.points = g.points.map((p) => new mxPoint(p.x + dx, p.y + dy));
+        model.setGeometry(e, n);
+    });
+    return cells.length;
+}
+
+/**
+ * Arrange > Layout. One undoable step each.
+ *   'arrange' - Optimal Arrange: straight wires, balanced tree (sldArrange.js)
+ *   'auto'   - lay the whole page out as a single-line diagram (relayoutSld)
+ *   'tidy'   - move result boxes off the symbols and each other
+ *   'snap'   - snap elements to the grid
+ */
+export function runSldLayout(ui, which) {
+    const graph = ui.editor.graph;
+    const parent = graph.getDefaultParent();
+    const model = graph.getModel();
+    if (which === 'auto' || which === 'arrange') {
+        const buses = graph.getChildVertices(parent).filter((c) => shapeOf(c) === 'Bus').length;
+        if (buses > 80 && !window.confirm(`This page has ${buses} buses. The single-line layout `
+            + 'redraws all of them and may take a while. Lay it out?')) return;
+    }
+    let ok = true;
+    let moved = 0;
+    model.beginUpdate();
+    try {
+        if (which === 'auto') ok = relayoutSld(graph, parent);
+        else if (which === 'style') ok = window.uniformSld ? (window.uniformSld(graph, parent), true) : false;
+        else if (which === 'arrange') ok = window.arrangeSld ? window.arrangeSld(graph, parent) : false;
+        else if (which === 'tidy') tidyResultBoxes(graph, parent);
+        else if (which === 'snap') moved = snapToGrid(graph, parent);
+    } catch (e) {
+        ok = false;
+        console.error('Single-line layout failed', e);
+    } finally {
+        model.endUpdate();
+    }
+    // whatever the layout left on a slant, squared off once the wires are drawn
+    if (ok && which === 'arrange' && window.squareUpSld) {
+        try { window.squareUpSld(graph, parent); } catch (e) { console.warn('Squaring wires failed', e); }
+    }
+    if (!ok) window.alert('No single-line network found on this page to lay out (it needs buses and the elements connected to them).');
+    else if (which === 'snap' && moved === 0) ui.editor.setStatus && ui.editor.setStatus('Everything is already on the grid.');
+}
+
+window.runSldLayout = runSldLayout;

@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-35 -15 70 48">
-<line x1="-33" y1="-3" x2="33" y2="-3" stroke="#1a1a2e" stroke-width="2"/>
-    <line x1="-33" y1="5" x2="33" y2="5" stroke="#c0392b" stroke-width="1" stroke-dasharray="4,3"/>
-    <circle cx="-33" cy="-3" r="3" fill="#1a1a2e"/>
-    <circle cx="33" cy="-3" r="3" fill="#1a1a2e"/>
-    <text x="0" y="32" text-anchor="middle" font-family="sans-serif" font-size="10" font-weight="bold" fill="#1a1a2e">DC line</text>
+<g fill="none" stroke="#1a1a2e" stroke-width="3.5" stroke-linecap="butt" stroke-linejoin="round">
+<line x1="-33" y1="0" x2="33" y2="0"/><circle cx="-33" cy="0" r="2.5" fill="#1a1a2e"/><circle cx="33" cy="0" r="2.5" fill="#1a1a2e"/><line x1="-8.0" y1="9" x2="8.0" y2="9" stroke-width="2.62"/><line x1="-8.0" y1="12.5" x2="8.0" y2="12.5" stroke-width="2.62" stroke-dasharray="5.6 2.8"/>
+</g>
 </svg>

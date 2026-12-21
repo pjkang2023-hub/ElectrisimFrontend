@@ -1,12 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-45 -45 90 95">
-<circle cx="-10" cy="-8" r="14" fill="none" stroke="#1a1a2e" stroke-width="2"/>
-    <circle cx="10" cy="-8" r="14" fill="none" stroke="#1a1a2e" stroke-width="2"/>
-    <circle cx="0" cy="12" r="14" fill="none" stroke="#1a1a2e" stroke-width="2"/>
-    <line x1="-36" y1="-8" x2="-24" y2="-8" stroke="#1a1a2e" stroke-width="2"/>
-    <line x1="24" y1="-8" x2="36" y2="-8" stroke="#1a1a2e" stroke-width="2"/>
-    <line x1="0" y1="36" x2="0" y2="26" stroke="#1a1a2e" stroke-width="2"/>
-    <line x1="-36" y1="-8" x2="-42" y2="-8" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>
-    <line x1="36" y1="-8" x2="42" y2="-8" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>
-    <line x1="0" y1="36" x2="0" y2="42" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>
+<g fill="none" stroke="#1a1a2e" stroke-width="4.75" stroke-linecap="butt" stroke-linejoin="round">
+<circle cx="-10" cy="-8" r="14"/><circle cx="10" cy="-8" r="14"/><circle cx="0" cy="12" r="14"/><line x1="-24" y1="-8" x2="-42" y2="-8"/><line x1="24" y1="-8" x2="42" y2="-8"/><line x1="0" y1="26" x2="0" y2="42"/>
+</g>
 </svg>

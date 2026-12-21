@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 -30 60 64">
-<circle cx="0" cy="0" r="26" fill="none" stroke="#1a1a2e" stroke-width="2"/>
-    <text x="0" y="7" text-anchor="middle" font-family="serif" font-size="18" font-weight="bold" fill="#1a1a2e">G</text>
-    <!-- Pin stub at bottom center, reaching the viewBox edge -->
-    <line x1="0" y1="26" x2="0" y2="34" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>
+<g fill="none" stroke="#1a1a2e" stroke-width="3.2" stroke-linecap="butt" stroke-linejoin="round">
+<line x1="0" y1="24" x2="0" y2="34"/><circle cx="0" cy="0" r="24"/><line x1="-14" y1="14" x2="14" y2="-14" stroke-width="2.4"/><line x1="-13.5" y1="-9" x2="-2.5" y2="-9" stroke-width="2.4"/><line x1="-13.5" y1="-5.5" x2="-2.5" y2="-5.5" stroke-width="2.4" stroke-dasharray="3.52 1.76"/><path d="M2.5 8 c1.8333333333333333 -3.6666666666666665 3.6666666666666665 -3.6666666666666665 5.5 0 s3.6666666666666665 3.6666666666666665 5.5 0" stroke-width="2.4"/>
+</g>
 </svg>

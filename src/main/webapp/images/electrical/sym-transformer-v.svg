@@ -1,13 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 -45 60 90">
-    <!-- HV winding (top) -->
-    <circle cx="0" cy="-12" r="14" fill="none" stroke="#1a1a2e" stroke-width="1.5"/>
-    <!-- LV winding (bottom) -->
-    <circle cx="0" cy="12" r="14" fill="none" stroke="#1a1a2e" stroke-width="1.5"/>
-    <!-- HV pin stub -->
-    <line x1="0" y1="-26" x2="0" y2="-36" stroke="#1a1a2e" stroke-width="1.5"/>
-    <line x1="0" y1="-36" x2="0" y2="-41" stroke="#1a1a2e" stroke-width="1.25" stroke-linecap="square"/>
-    <!-- LV pin stub -->
-    <line x1="0" y1="26" x2="0" y2="36" stroke="#1a1a2e" stroke-width="1.5"/>
-    <line x1="0" y1="36" x2="0" y2="41" stroke="#1a1a2e" stroke-width="1.25" stroke-linecap="square"/>
+<g fill="none" stroke="#1a1a2e" stroke-width="2.73" stroke-linecap="butt" stroke-linejoin="round">
+<circle cx="0" cy="-11" r="15"/><circle cx="0" cy="11" r="15"/><line x1="0" y1="-26" x2="0" y2="-41"/><line x1="0" y1="26" x2="0" y2="41"/>
+</g>
 </svg>
