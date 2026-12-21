@@ -7,6 +7,14 @@
  */
 
 import { IEC_SYMBOLS } from '../sldStyle.js';
+import { CONTROLS, CONTROL_ENGINE, controlIcon, ANNOTATIONS, annotIcon } from './annot.js';
+
+/** Engine marks: the old palette's Pandapower-only, Microgrid and OpenDSS-only sections. */
+export const ENGINES = {
+    pp: { mark: 'pp', name: 'pandapower only', hint: 'Pandapower-only element: OpenDSS studies do not include it.' },
+    dss: { mark: 'dss', name: 'OpenDSS only', hint: 'OpenDSS-only element: pandapower studies do not include it.' },
+};
+const engineOfSection = (title) => (/pandapower-only|microgrid/i.test(title || '') ? 'pp' : /opendss-only/i.test(title || '') ? 'dss' : '');
 
 const MORE = {
     'Shunt Reactor': 'shunt', 'SSC': 'ssc', 'TCSC': 'tcsc', 'VSC': 'vsc', 'B2B VSC': 'b2b-vsc', 'Load DC': 'load-dc',
@@ -29,7 +37,9 @@ const GROUPS = [
     ['Converters', ['VSC', 'B2B VSC', 'PCS', 'Solid-State Transformer', 'DC/DC Converter', 'DC Diode']],
     ['DC & microgrid', ['Load DC', 'Source DC', 'DC Capacitor', 'Battery', 'Supercapacitor', 'Flywheel', 'SOFC', 'PV Array']],
     ['Single-phase (OpenDSS)', ['Load 1ph', 'Source 1ph', 'Generator 1ph', 'Transformer 1ph']],
-    ['Controls', ['RegControl', 'CapControl', 'StorageController', 'WindTurbineController', 'WindTurbineDynamicController', 'ParkController']],
+    // as the old sidebar's Controls tabs
+    ['Controls: steady-state', ['RegControl', 'CapControl', 'StorageController', 'WindTurbineController', 'ParkController']],
+    ['Controls: dynamic', ['WindTurbineDynamicController']],
 ];
 
 const styleMap = (style) => {
@@ -77,7 +87,10 @@ export function readCatalog() {
         setCurrentSearchEntryLibrary() {},
         addPaletteFunctions(id, title, expanded, fns) {
             const entries = (fns || []).map((f) => f && f.entry).filter(Boolean);
-            groups.push({ id, title, entries: entries.length ? entries : pending });
+            const list = entries.length ? entries : pending;
+            const eng = engineOfSection(title);
+            if (eng) list.forEach((e) => { e.engine = eng; });
+            groups.push({ id, title, entries: list });
             pending = [];
         },
         addPalette(id, title, expanded, onInit) {
@@ -100,8 +113,13 @@ export function readCatalog() {
     const seen = new Set();
     for (const g of groups) {
         for (const e of g.entries) {
-            if (!e.type || seen.has(e.type)) continue;
+            if (!e.type) continue;
+            if (seen.has(e.type)) {                        // listed twice: keep the engine mark if any copy has one
+                if (e.engine) { const first = groups.flatMap((x) => x.entries).find((x) => x.type === e.type && x !== e); if (first && !first.engine) first.engine = e.engine; }
+                continue;
+            }
             seen.add(e.type);
+            if (!e.engine && CONTROL_ENGINE[e.type]) e.engine = CONTROL_ENGINE[e.type];
             const k = GROUPS.findIndex(([, types]) => types.includes(e.type));
             (k >= 0 ? out[k] : other).entries.push(e);
         }
@@ -109,7 +127,7 @@ export function readCatalog() {
     for (const [k, [, types]] of GROUPS.entries()) {
         out[k].entries.sort((x, y) => types.indexOf(x.type) - types.indexOf(y.type));
     }
-    CATALOG = [...out, other].filter((g) => g.entries.length);
+    CATALOG = [...out, other, { title: 'Annotations', entries: ANNOTATIONS }].filter((g) => g.entries.length);
     return CATALOG;
 }
 
@@ -125,8 +143,19 @@ const PCSS = `
 .sldv-tile:hover{background:#eaeef2;border-color:#d0d7de}
 .sldv-tile.armed{background:#ddf4ff;border-color:#0969da}
 .sldv-tile img{max-width:30px;max-height:30px;pointer-events:none}
+.sldv-tile svg{pointer-events:none}
+.sldv-tile.ctl{border-color:var(--c);background:color-mix(in srgb,var(--c) 8%,transparent);margin:1px}
+.sldv-tile.ctl:hover{background:color-mix(in srgb,var(--c) 16%,transparent);border-color:var(--c)}
 .sldv-tile .bar{width:30px;height:4px;background:#1f2328;border-radius:1px}
 .sldv-tile .bar.dc{background:#1f2328;box-shadow:0 3px 0 -1px #fff,0 4px 0 #1f2328}
+.sldv-tile{position:relative}
+.sldv-tile .eng{position:absolute;right:1px;top:1px;font:700 7px/9px system-ui,sans-serif;padding:0 2px;border-radius:3px;color:#fff;pointer-events:none}
+.sldv-tile .eng.pp{background:#1f6feb}
+.sldv-tile .eng.dss{background:#bc4c00}
+.sldv-pal-key{display:flex;gap:6px;margin:0 6px 2px;font-size:9px;color:#57606a;flex-wrap:wrap}
+.sldv-pal-key .eng{display:inline-block;margin-right:2px;font:700 7px/9px system-ui,sans-serif;padding:0 2px;border-radius:3px;color:#fff}
+.sldv-pal-key .eng.pp{background:#1f6feb}
+.sldv-pal-key .eng.dss{background:#bc4c00}
 .sldv-tile .txt{font-size:8px;color:#57606a;text-align:center;line-height:1.1}
 .sldv-ghost{position:fixed;pointer-events:none;z-index:100000;opacity:.75;transform:translate(-50%,-50%)}
 .sldv-ghost img{width:36px;height:36px}
@@ -145,6 +174,8 @@ export function buildPalette(host, { onDragStart, onArm }) {
     const el = document.createElement('div');
     el.className = 'sldv-pal';
     el.innerHTML = '<input type="search" placeholder="Search elements" title="Type to filter the palette">'
+        + '<div class="sldv-pal-key" title="Elements only one engine runs; the rest run in both.">'
+        + '<span><span class="eng pp">pp</span>pandapower only</span><span><span class="eng dss">dss</span>OpenDSS only</span></div>'
         + '<div class="sldv-pal-list"></div>';
     host.appendChild(el);
     const list = el.querySelector('.sldv-pal-list');
@@ -162,12 +193,20 @@ export function buildPalette(host, { onDragStart, onArm }) {
             const t = document.createElement('button');
             t.type = 'button';
             t.className = 'sldv-tile';
-            t.title = `${e.title}\nDrag onto the view, or click and then click where it goes.`;
-            t.setAttribute('aria-label', e.title);
-            const href = entryHref(e);
-            if (e.type === 'Bus' || e.type === 'DC Bus') t.innerHTML = `<span class="bar${e.type === 'DC Bus' ? ' dc' : ''}"></span>`;
+            const ctl = CONTROLS[e.type];
+            const eng = ENGINES[e.engine];
+            t.title = `${ctl ? ctl[1] + '\n' + ctl[2] : e.title}${eng ? '\n' + eng.hint : ''}\nDrag onto the view, or click and then click where it goes.`;
+            t.setAttribute('aria-label', ctl ? ctl[1] : e.title);
+            const href = e.annot ? null : entryHref(e);
+            if (ctl) {
+                t.innerHTML = controlIcon(e.type, 26);
+                t.classList.add('ctl');
+                t.style.setProperty('--c', ctl[0]);
+            } else if (e.annot) t.innerHTML = annotIcon(e.annot);
+            else if (e.type === 'Bus' || e.type === 'DC Bus') t.innerHTML = `<span class="bar${e.type === 'DC Bus' ? ' dc' : ''}"></span>`;
             else if (href) t.innerHTML = `<img src="${href}" alt="">`;
             else t.innerHTML = `<span class="txt">${e.title.replace(/[<>&]/g, '')}</span>`;
+            if (eng) t.insertAdjacentHTML('beforeend', `<span class="eng ${e.engine}">${eng.mark}</span>`);
             grid.appendChild(t);
             t.addEventListener('pointerdown', (ev) => {
                 if (ev.button !== 0) return;
@@ -179,7 +218,7 @@ export function buildPalette(host, { onDragStart, onArm }) {
                 tiles.forEach((x) => x.el.classList.toggle('armed', x.entry === armed));
                 onArm(armed);
             });
-            tiles.push({ el: t, entry: e, head: h, grid, text: `${e.title} ${e.type} ${g.title} ${e.tags}`.toLowerCase() });
+            tiles.push({ el: t, entry: e, head: h, grid, text: `${e.title} ${e.type} ${g.title} ${e.tags} ${ctl ? ctl[1] : ''} ${eng ? eng.name : ''}`.toLowerCase() });
         }
     }
     el.querySelector('input').addEventListener('input', (ev) => {
