@@ -60,6 +60,25 @@ const CSS = `
 .sldv-tip.show{display:block}
 .sldv-tip.ok{background:#1a7f37}
 .sldv-bar button.on{background:#ddf4ff;border-color:#54aeff}
+.sldv-check circle{stroke:#fff}
+.sldv-check.warn circle{fill:#bf8700}
+.sldv-check.error circle{fill:#cf222e}
+.sldv-check text{fill:#fff;font-weight:700;text-anchor:middle;font-family:system-ui,sans-serif;pointer-events:none}
+.sldv-check{cursor:pointer}
+.sldv-bar button[data-cmd="checks"]{position:relative}
+.sldv-badge{position:absolute;top:-3px;right:-4px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:#bf8700;color:#fff;font-size:9px;line-height:14px;font-weight:700;box-sizing:border-box;pointer-events:none}
+.sldv-badge.error{background:#cf222e}
+.sldv-badge.ok{background:#1a7f37}
+.sldv-checklist{position:absolute;top:6px;right:6px;width:min(340px,calc(100% - 12px));max-height:55%;overflow:auto;z-index:15;background:#fff;border:1px solid #d0d7de;border-radius:6px;box-shadow:0 6px 18px rgba(31,35,40,.15);font-size:12px;display:none}
+.sldv-checklist.show{display:block}
+.sldv-checklist header{position:sticky;top:0;background:#f6f8fa;border-bottom:1px solid #d0d7de;padding:5px 8px;font-weight:600;display:flex;align-items:center;gap:6px}
+.sldv-checklist header span{font-weight:400;color:#57606a;margin-right:auto}
+.sldv-checklist header button{border:0;background:none;cursor:pointer;font-size:14px;color:#57606a;padding:0 2px}
+.sldv-checklist .row{display:flex;gap:7px;align-items:flex-start;padding:5px 8px;border-bottom:1px solid #eaeef2;cursor:pointer}
+.sldv-checklist .row:hover,.sldv-checklist .row.on{background:#ddf4ff}
+.sldv-checklist .dot{flex:none;width:8px;height:8px;border-radius:4px;margin-top:4px;background:#bf8700}
+.sldv-checklist .dot.error{background:#cf222e}
+.sldv-checklist .empty{padding:10px 8px;color:#1a7f37}
 .sldv-svg .guide{stroke:#e5534b;stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;pointer-events:none}
 .sldv-menu{position:absolute;z-index:20;background:#fff;border:1px solid #d0d7de;border-radius:6px;box-shadow:0 6px 18px rgba(31,35,40,.15);padding:4px;display:none;font-size:12px}
 .sldv-menu.show{display:block}
@@ -90,6 +109,7 @@ const ICON = {
     aBottom: '<svg viewBox="0 0 16 16"><path d="M2 14h12"/><rect x="3" y="3" width="3" height="9"/><rect x="10" y="7" width="3" height="5"/></svg>',
     dH: '<svg viewBox="0 0 16 16"><path d="M1.5 2v12M14.5 2v12"/><rect x="6" y="4" width="4" height="8"/></svg>',
     dV: '<svg viewBox="0 0 16 16"><path d="M2 1.5h12M2 14.5h12"/><rect x="4" y="6" width="8" height="4"/></svg>',
+    checks: '<svg viewBox="0 0 16 16"><path d="M8 1.5l6.5 12h-13z"/><path d="M8 6v3.5M8 11.5v.5"/></svg>',
     redo: '<svg viewBox="0 0 16 16"><path d="M11 3l3 3-3 3M14 6H6.5a4 4 0 0 0 0 8H9"/></svg>',
 };
 
@@ -130,6 +150,84 @@ function toggleAlignMenu(pane, view, btn) {
         return;
     }
     m.classList.remove('show');
+}
+
+/**
+ * Connectivity checks, run again a moment after each change to the model: a marker on each element
+ * concerned, a count on the toolbar button and a list that finds each one.
+ */
+function setupChecks(pane, view, ui) {
+    let issues = [];
+    let mod = null;
+    let timer = 0;
+    let listOn = false;
+    let current = -1;
+    const badge = pane.el.querySelector('[data-cmd="checks"] .sldv-badge');
+    const list = document.createElement('div');
+    list.className = 'sldv-checklist';
+    pane.host.appendChild(list);
+    import('./checks.js').then((m) => { mod = m; run(); }).catch((e) => console.error('SLD view: checks not available', e));
+
+    function run() {
+        timer = 0;
+        if (!mod || !pane || pane.view !== view) return;
+        try { issues = mod.runChecks(view); } catch (e) { console.error('SLD view: checks failed', e); issues = []; }
+        current = -1;
+        redrawMarkers();
+        const err = issues.filter((i) => i.level === 'error').length;
+        badge.hidden = false;
+        badge.className = 'sldv-badge' + (err ? ' error' : issues.length ? '' : ' ok');
+        badge.textContent = issues.length ? String(issues.length > 99 ? '99+' : issues.length) : '✓';
+        if (listOn) renderList();
+    }
+    function redrawMarkers() { if (mod) mod.drawCheckMarkers(view, issues, view.checkLayer); }
+    function renderList() {
+        const err = issues.filter((i) => i.level === 'error').length;
+        const head = `<header>Checks<span>${issues.length ? `${err} error${err === 1 ? '' : 's'}, ${issues.length - err} warning${issues.length - err === 1 ? '' : 's'}` : 'none'}</span><button title="Close">✕</button></header>`;
+        list.innerHTML = head + (issues.length
+            ? issues.map((it, i) => `<div class="row${i === current ? ' on' : ''}" data-i="${i}"><span class="dot ${it.level}"></span><span>${escHtml(it.text)}</span></div>`).join('')
+            : '<div class="empty">No connectivity problems found.</div>');
+    }
+    function show(i) {
+        const it = issues[i];
+        if (!it) return;
+        current = i;
+        const graph = ui.editor.graph;
+        const cells = it.cells.filter((c) => graph.getModel().contains(c));
+        if (cells.length) { graph.setSelectionCells(cells); view.reveal(cells[0]); }
+        if (listOn) renderList();
+    }
+    function toggleList(force) {
+        listOn = force === undefined ? !listOn : force;
+        list.classList.toggle('show', listOn);
+        pane.el.querySelector('[data-cmd="checks"]').classList.toggle('on', listOn);
+        if (listOn) renderList();
+    }
+    list.addEventListener('click', (ev) => {
+        if (ev.target.closest('header button')) { toggleList(false); return; }
+        const row = ev.target.closest('.row');
+        if (row) show(+row.getAttribute('data-i'));
+    });
+    // A marker opens the list at its problem.
+    view.svg.addEventListener('pointerdown', (ev) => {
+        const mk = ev.target.closest && ev.target.closest('.sldv-check');
+        if (!mk) return;
+        ev.stopPropagation();
+        ev.preventDefault();
+        const id = mk.getAttribute('data-id');
+        const i = issues.findIndex((it) => it.cells.some((c) => c.id === id));
+        toggleList(true);
+        show(i);
+    }, true);
+    const onChange = () => { if (!timer) timer = setTimeout(run, 300); };
+    const model = ui.editor.graph.getModel();
+    model.addListener(mxEvent.CHANGE, onChange);
+    pane.unhookChecks = () => { model.removeListener(onChange); if (timer) clearTimeout(timer); };
+    return { redrawMarkers, toggleList };
+}
+
+function escHtml(s) {
+    return String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 }
 
 function editorUi() {
@@ -209,6 +307,7 @@ export async function openSldView() {
         + `<button data-cmd="flipV" title="Flip the selected symbols top to bottom (V)">${ICON.flipV}</button>`
         + `<button data-cmd="align" title="Align or distribute the selected elements">${ICON.align}</button>`
         + `<button data-cmd="route" title="Route wires square around symbols: the selected wires, or the wires of the selected elements, or all wires when nothing is selected (one undo step)">${ICON.route}</button>`
+        + `<button data-cmd="checks" title="Connectivity checks: unconnected elements, islands with no source, lines between buses of different voltage">${ICON.checks}<span class="sldv-badge" hidden></span></button>`
         + `<button data-cmd="del" title="Delete the selection with its wires (Delete)">${ICON.del}</button>`
         + `<button data-cmd="undo" title="Undo (Ctrl+Z)">${ICON.undo}</button>`
         + `<button data-cmd="redo" title="Redo (Ctrl+Y)">${ICON.redo}</button>`
@@ -244,7 +343,8 @@ export async function openSldView() {
         console.error('SLD view: palette not available', e);
     }
     pane.sourceName = view.source.name;
-    view.onViewChange = () => status(view);
+    const checks = setupChecks(pane, view, ui);
+    view.onViewChange = () => { status(view); checks.redrawMarkers(); };
     const sel = () => setTimeout(() => status(view), 0);
     ui.editor.graph.getSelectionModel().addListener(mxEvent.CHANGE, sel);
     pane.unhookSel = () => ui.editor.graph.getSelectionModel().removeListener(sel);
@@ -266,6 +366,7 @@ export async function openSldView() {
             pane.status.textContent = n ? `Flipped ${n} symbol${n === 1 ? '' : 's'}` : 'Select symbols to flip (bus bars do not flip)';
         }
         else if (cmd === 'align') toggleAlignMenu(pane, view, b);
+        else if (cmd === 'checks') checks.toggleList();
         else if (cmd === 'route') { const n = view.routeSelection(); pane.status.textContent = n ? `Routed ${n} wire${n === 1 ? '' : 's'} (Ctrl+Z undoes it)` : 'No wires to route'; }
         else if (cmd === 'undo') ui.actions.get('undo').funct();
         else if (cmd === 'redo') ui.actions.get('redo').funct();
@@ -323,6 +424,7 @@ export function closeSldView() {
     if (pane.view) pane.view.destroy();
     if (pane.unhookSel) pane.unhookSel();
     if (pane.unhookRoot) pane.unhookRoot();
+    if (pane.unhookChecks) pane.unhookChecks();
     const dc = ui.diagramContainer;
     dc.style.right = (px(dc.style.right) - pane.appliedWidth) + 'px';
     if (ui.tabContainer) ui.tabContainer.style.right = dc.style.right;
