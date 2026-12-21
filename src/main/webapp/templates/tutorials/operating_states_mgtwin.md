@@ -1,7 +1,7 @@
 # Operating states, Check Design and the validity label (mgtwin Site)
 
-This tutorial walks through **Simulate → Operating State...**, **Simulate → Check Design...** and
-**Simulate → Export as mgtwin Site...**: running any study in one of a network's operating states, screening the
+This tutorial walks through the **Site** menu - **Operating State...**, **Check Design...**, **Apply Site
+Protection...** and **Export as mgtwin Site...**: running any study in one of a network's operating states, screening the
 drawn network with the twin's gates, and reading the label a study comes back with.
 
 ## What a Site is
@@ -26,7 +26,10 @@ from the drawing, so the names match from the start.
 ## Steps
 
 1. Open the network's diagram.
-2. **Simulate → Operating State...** → **Load Site...** and choose the Site's `.json`.
+2. **Site → Operating State...** → **Load Site...** and choose the Site's `.json`. No Site yet? **From the drawing**
+   makes one from the drawn network; **New state...** adds a state (the switches it changes from how they are drawn,
+   the sources that run, whether the grid is there, a factor on every load, the relays' settings group); **×** on a
+   state's line removes it; **Save Site...** keeps the result as a file.
 3. Pick a state - or **Normal (as drawn)** - and **Apply**. Each state's line shows its sources, the switches it opens
    and closes, its load transfers and its settings group.
 4. A banner at the foot of the drawing names the state. Run any study from the **Simulate** menu: it runs in that
@@ -36,7 +39,7 @@ from the drawing, so the names match from the start.
 
 ### Check Design
 
-**Simulate → Check Design...** sends the drawn network - with the loaded Site's states and relays - through mgtwin's
+**Site → Check Design...** sends the drawn network - with the loaded Site's states and relays - through mgtwin's
 seven gates and lists what they find, gate by gate:
 
 | Gate | Asks |

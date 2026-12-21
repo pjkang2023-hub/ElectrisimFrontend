@@ -160,9 +160,19 @@ const PAGE_TOOLS = {
     async check_design() {
         try {
             const out = await checkDesignResult(editorUi());
-            const findings = (out.findings || []).slice(0, 60).map((f) => ({ severity: f.severity, gate: f.gate, where: f.scope, message: f.message, remedy: f.remedy || undefined }));
+            // FAILs first; a finding repeated in several states once, with the states it appears in
+            const rank = { fail: 0, warn: 1 };
+            const merged = new Map();
+            for (const f of (out.findings || []).filter((x) => x.severity !== 'pass')) {
+                const key = `${f.severity}|${f.gate}|${f.message}`;
+                const state = String(f.scope || '').split('/')[0];
+                if (!merged.has(key)) merged.set(key, { severity: f.severity, gate: f.gate, message: f.message, remedy: f.remedy || undefined, where: f.scope, states: [] });
+                if (state && !merged.get(key).states.includes(state)) merged.get(key).states.push(state);
+            }
+            const all = [...merged.values()].sort((a, b) => (rank[a.severity] ?? 2) - (rank[b.severity] ?? 2));
+            const findings = all.slice(0, 60);
             return { ok: true, content: { site: out.site_id, site_loaded: out.site_loaded, states: out.states, counts: out.counts, notes: out.notes || [],
-                findings, more: (out.findings || []).length > 60 ? (out.findings.length - 60) + ' more not listed' : undefined,
+                findings, more: all.length > 60 ? (all.length - 60) + ' more distinct findings not listed' : undefined,
                 reading: 'The gates screen from ratings: a PASS is necessary, not sufficient - a study decides.' } };
         } catch (e) {
             return { ok: false, content: 'Check Design failed: ' + (e && e.message || e) };
