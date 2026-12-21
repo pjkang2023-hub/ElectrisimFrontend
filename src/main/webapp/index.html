@@ -5,7 +5,7 @@
     <!-- Resource Hints for Performance -->
     <link rel="preconnect" href="https://unpkg.com" crossorigin>
     <link rel="dns-prefetch" href="https://web-sdk.smartlook.com">
-    <link rel="preload" href="js/app.min.js?v=strip-leftovers" as="script">
+    <link rel="preload" href="js/app.min.js?v=strip-cloud" as="script">
     <link rel="preload" href="https://unpkg.com/ag-grid-community@31.3.2/dist/ag-grid-community.min.js" as="script">
 
     <!-- Module preload hints for analysis engines: makes browser fetch them earlier (HTTP/2 prioritized)
@@ -334,7 +334,7 @@
 
         // Define application scripts (ES modules)
         const appScripts = [
-            { src: 'js/app.min.js?v=strip-leftovers' },
+            { src: 'js/app.min.js?v=strip-cloud' },
            // { src: 'js/extensions.min.js' },
            // { src: 'js/shapes.min.js' },
             { src: 'js/electrisim/dialogs/EditDataDialog.js', type: 'module', async: true },
@@ -628,7 +628,7 @@
 							
 							// Use async loading for app.min.js to prevent blocking
 							var appScript = document.createElement('script');
-							appScript.src = 'js/app.min.js?v=strip-leftovers';
+							appScript.src = 'js/app.min.js?v=strip-cloud';
 							appScript.async = false; // Maintain execution order but don't block parsing
 							appScript.defer = true;
 							appScript.onload = function() {
