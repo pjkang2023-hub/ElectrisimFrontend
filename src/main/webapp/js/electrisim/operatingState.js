@@ -94,13 +94,21 @@ function installFetchHook() {
         return pending.then(res => {
             // the twin's verdict on this study in this state (X-Electrisim-Envelope), for the banner
             const verdict = res.headers && res.headers.get('X-Electrisim-Envelope');
-            lastLabel = verdict ? { verdict, why: res.headers.get('X-Electrisim-Envelope-Why') || '', study } : null;
+            const missing = (res.headers && res.headers.get('X-Electrisim-State-Missing')) || '';
+            lastLabel = verdict || missing ? { verdict, why: res.headers.get('X-Electrisim-Envelope-Why') || '', study,
+                                               missing: missing ? missing.split(', ') : [] } : null;
             renderBanner();
             return res;
         });
     };
     hooked._elOperatingState = true;
     window.fetch = hooked;
+}
+
+/** A study's payload type as words: 'PowerFlowPandaPower' -> 'Power Flow'. */
+function studyName(typ) {
+    return String(typ || 'study').replace(/(PandaPower|OpenDss|OpenDSS|Andes|Electrisim)$/, '')
+        .replace(/([a-z])([A-Z])/g, '$1 $2').trim() || 'study';
 }
 
 // --- the banner ------------------------------------------------------------------------------------------------
@@ -139,12 +147,23 @@ function renderBanner() {
     const text = document.createElement('span');
     text.textContent = `Operating state: ${state.stateId}` + (island.description ? ` - ${island.description}` : '')
         + ` (${state.site.id || state.fileName})`;
-    if (lastLabel) {
+    if (lastLabel && lastLabel.missing && lastLabel.missing.length) {
+        // the state names elements the drawing does not have: those parts of it were not applied
+        const warn = document.createElement('span');
+        const n = lastLabel.missing.length;
+        warn.textContent = `${n} name${n === 1 ? '' : 's'} not on this diagram`;
+        warn.title = `The last ${studyName(lastLabel.study)} ran without these parts of the state, which this diagram `
+            + `does not have:\n- ${lastLabel.missing.join('\n- ')}\nIs this the Site of another network?`;
+        Object.assign(warn.style, { background: '#FBE0E0', color: '#B71C1C', border: '1px solid #B71C1C',
+                                    borderRadius: '10px', padding: '0 8px', fontWeight: 'bold', fontSize: '11px' });
+        text.append(' ', warn);
+    }
+    if (lastLabel && lastLabel.verdict) {
         const colours = { inside: ['#E3F4E3', '#2E7D32'], provisional: ['#FFF0C2', '#8A6100'], outside: ['#FBE0E0', '#B71C1C'] };
         const [bg, fg] = colours[lastLabel.verdict] || ['#eee', '#333'];
         const chip = document.createElement('span');
         chip.textContent = `last result: ${lastLabel.verdict.toUpperCase()}`;
-        chip.title = `The twin's verdict on the last ${lastLabel.study} in this state`
+        chip.title = `The twin's verdict on the last ${studyName(lastLabel.study)} in this state`
             + (lastLabel.why ? `:\n- ${lastLabel.why.split('; ').join('\n- ')}` : ': nothing in the Site qualifies it.');
         Object.assign(chip.style, { background: bg, color: fg, border: `1px solid ${fg}`, borderRadius: '10px',
                                     padding: '0 8px', fontWeight: 'bold', fontSize: '11px' });
@@ -209,7 +228,8 @@ function stateDialog(ui) {
     modal('Operating state', (box, close) => {
         const intro = document.createElement('p');
         intro.textContent = 'Studies run in the state chosen: its switches, its sources and its load transfers, as the '
-            + "Site declares them - the drawn diagram stays as it is. The Site's names must be the diagram's.";
+            + "Site declares them - the drawn diagram stays as it is. The Site's names must be the diagram's. "
+            + 'No Site file? Start one from the drawing and add the states here.';
         Object.assign(intro.style, { margin: '0 0 10px', color: '#555' });
         box.appendChild(intro);
         const siteLine = document.createElement('div');
@@ -218,54 +238,209 @@ function stateDialog(ui) {
         const list = document.createElement('div');
         Object.assign(list.style, { border: '1px solid #ddd', borderRadius: '4px', maxHeight: '46vh', overflow: 'auto' });
         box.appendChild(list);
-        let site = current.site;
+        const editor = document.createElement('div');
+        box.appendChild(editor);
+        let site = current.site ? JSON.parse(JSON.stringify(current.site)) : null;     // edited here, kept on Apply
         let fileName = current.fileName;
         let chosen = current.stateId;
+        let edited = false;
 
         function row(id, label, detail) {
             const r = document.createElement('label');
-            Object.assign(r.style, { display: 'block', padding: '6px 10px', borderBottom: '1px solid #eee', cursor: 'pointer' });
+            Object.assign(r.style, { display: 'flex', gap: '6px', padding: '6px 10px', borderBottom: '1px solid #eee', cursor: 'pointer' });
             const radio = document.createElement('input');
             radio.type = 'radio';
             radio.name = 'el-op-state';
             radio.checked = (chosen || null) === id;
             radio.addEventListener('change', () => { chosen = id; });
+            const body = document.createElement('div');
+            body.style.flex = '1';
             const t = document.createElement('b');
-            t.textContent = ` ${label}`;
+            t.textContent = label;
             const d = document.createElement('div');
             d.textContent = detail;
-            Object.assign(d.style, { color: '#666', fontSize: '11px', marginLeft: '22px' });
-            r.append(radio, t, d);
+            Object.assign(d.style, { color: '#666', fontSize: '11px' });
+            body.append(t, d);
+            r.append(radio, body);
+            if (id !== null) {
+                const del = document.createElement('span');
+                del.textContent = '×';
+                del.title = `Remove the state ${id} from this Site`;
+                Object.assign(del.style, { fontWeight: 'bold', fontSize: '15px', color: '#999', padding: '0 4px' });
+                del.addEventListener('click', ev => {
+                    ev.preventDefault();
+                    site.islands = site.islands.filter(i => i.id !== id);
+                    if (chosen === id) chosen = null;
+                    edited = true;
+                    render();
+                });
+                r.appendChild(del);
+            }
             return r;
         }
 
         function render() {
-            siteLine.textContent = site ? `Site: ${site.id || ''} ${site.name ? '- ' + site.name : ''} (${fileName})`
-                                        : 'No Site loaded.';
+            siteLine.textContent = site ? `Site: ${site.id || ''} ${site.name ? '- ' + site.name : ''} (${fileName || 'not saved'})`
+                + (edited ? ' - changed: Save Site... to keep a file of it' : '') : 'No Site loaded.';
             list.innerHTML = '';
             list.appendChild(row(null, 'Normal (as drawn)', 'The diagram exactly as it is drawn.'));
-            for (const i of (site && site.islands) || []) {
-                const n = (i.energized_source_ids || []).length;
-                const parts = [`${n} source${n === 1 ? '' : 's'}`];
-                if ((i.open_switches || []).length) parts.push(`opens ${i.open_switches.length}`);
-                if ((i.closed_switches || []).length) parts.push(`closes ${i.closed_switches.length}`);
-                const lf = Object.entries(i.load_factors || {});
-                if (lf.length) parts.push('loads ' + lf.map(([k, v]) => `${k} x${v}`).join(', '));
-                if (i.settings_group && i.settings_group !== 'A') parts.push(`settings group ${i.settings_group}`);
-                list.appendChild(row(i.id, i.id, (i.description ? i.description + ' - ' : '') + parts.join('; ')));
+            for (const i of (site && site.islands) || []) list.appendChild(row(i.id, i.id, describeState(i)));
+            newBtn.disabled = saveBtn.disabled = !site;
+        }
+
+        // A state written here: the switches it opens or closes (against how each is drawn), the sources it runs,
+        // whether the grid is there, a factor on every load and the relays' settings group.
+        function stateForm() {
+            editor.innerHTML = '';
+            const form = document.createElement('div');
+            Object.assign(form.style, { border: '1px solid #c9d3e6', borderRadius: '4px', padding: '8px 10px', marginTop: '8px', background: '#f7f9fd' });
+            const line = (label, input, hint) => {
+                const l = document.createElement('label');
+                Object.assign(l.style, { display: 'flex', alignItems: 'center', gap: '8px', margin: '4px 0' });
+                const s = document.createElement('span');
+                s.textContent = label;
+                s.style.minWidth = '120px';
+                l.append(s, input);
+                if (hint) { const h = document.createElement('span'); h.textContent = hint; Object.assign(h.style, { color: '#777', fontSize: '11px' }); l.appendChild(h); }
+                form.appendChild(l);
+                return input;
+            };
+            const text = (v, w = '180px') => { const i = document.createElement('input'); i.value = v; i.style.width = w; i.addEventListener('keydown', e => e.stopPropagation()); return i; };
+            const ids = new Set((site.islands || []).map(i => i.id));
+            let n = 1;
+            while (ids.has(`STATE_${n}`)) n++;
+            const idIn = line('State id', text(`STATE_${n}`));
+            const descIn = line('Description', text('', '300px'));
+            const base = (site.islands || [])[0] || {};
+            const gridIn = document.createElement('input');
+            gridIn.type = 'checkbox';
+            gridIn.checked = base.grid_connected !== false;
+            line('Grid connected', gridIn, 'the external grid feeds this state');
+            const scaleIn = line('All loads x', text('1', '60px'), 'a factor on every load (1 = as drawn)');
+            const groupIn = line('Settings group', text(base.settings_group || 'A', '40px'), 'the relays\' group in this state');
+            const pick = (title, items, hint) => {
+                const h = document.createElement('div');
+                h.textContent = title;
+                Object.assign(h.style, { fontWeight: 'bold', margin: '8px 0 2px' });
+                const note = document.createElement('div');
+                note.textContent = hint;
+                Object.assign(note.style, { color: '#777', fontSize: '11px' });
+                const grid = document.createElement('div');
+                Object.assign(grid.style, { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', maxHeight: '22vh', overflow: 'auto' });
+                const boxes = items.map(([id, label, on]) => {
+                    const l = document.createElement('label');
+                    l.style.fontSize = '12px';
+                    const c = document.createElement('input');
+                    c.type = 'checkbox';
+                    c.checked = on;
+                    c.dataset.id = id;
+                    l.append(c, ' ' + label);
+                    grid.appendChild(l);
+                    return c;
+                });
+                form.append(h, note, grid);
+                return boxes;
+            };
+            const swBoxes = pick('Switches', (site.switches || []).map(sw => [sw.id, `${sw.id} (${sw.normally_closed ? 'closed' : 'open'})`, false]),
+                'Tick a switch to change it from how it is drawn: a closed one opens, an open one (a tie) closes.');
+            const sources = [...(site.converters || []), ...(site.machines || [])];
+            const srcBoxes = sources.length ? pick('Sources running', sources.map(x => [x.id, x.id, (base.energized_source_ids || []).includes(x.id) || !base.id]),
+                'The generators and converters that run in this state.') : [];
+            const err = document.createElement('div');
+            Object.assign(err.style, { color: '#B71C1C', fontSize: '12px', minHeight: '16px' });
+            const row2 = document.createElement('div');
+            Object.assign(row2.style, { textAlign: 'right', marginTop: '6px' });
+            row2.append(button('Cancel', () => { editor.innerHTML = ''; }), button('Add state', () => {
+                const id = idIn.value.trim().replace(/\s+/g, '_');
+                const k = Number(scaleIn.value);
+                if (!id || ids.has(id)) { err.textContent = id ? `There is already a state ${id}.` : 'Give the state an id.'; return; }
+                if (!(k > 0)) { err.textContent = 'The load factor must be a number above 0.'; return; }
+                const flip = swBoxes.filter(c => c.checked).map(c => site.switches.find(sw => sw.id === c.dataset.id));
+                const state = {
+                    id, description: descIn.value.trim(), grid_connected: gridIn.checked,
+                    energized_source_ids: srcBoxes.filter(c => c.checked).map(c => c.dataset.id),
+                    open_switches: flip.filter(sw => sw.normally_closed).map(sw => sw.id),
+                    closed_switches: flip.filter(sw => !sw.normally_closed).map(sw => sw.id),
+                    load_factors: k === 1 ? {} : Object.fromEntries((site.loads || []).map(ld => [ld.id, k])),
+                    settings_group: groupIn.value.trim() || 'A'
+                };
+                site.islands = [...(site.islands || []), state];
+                chosen = id;
+                edited = true;
+                editor.innerHTML = '';
+                render();
+            }, true));
+            form.append(err, row2);
+            editor.appendChild(form);
+            idIn.focus();
+        }
+
+        async function fromDrawing() {
+            try {
+                siteLine.textContent = 'Reading the drawing...';
+                const response = await fetch(backendUrl('/mgtwin/site'), {
+                    method: 'POST', mode: 'cors', headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ diagram: drawnNetwork(ui.editor.graph), site_id: siteIdOf(ui), template: site || undefined })
+                });
+                const out = await response.json();
+                if (!response.ok || out.error) throw new Error(out.message || response.status);
+                site = out;
+                fileName = '';
+                chosen = null;
+                edited = true;
+                render();
+            } catch (err) {
+                render();
+                alert(`The drawing could not be read as a Site: ${err.message}`);
             }
         }
-        render();
 
         const actions = document.createElement('div');
         Object.assign(actions.style, { marginTop: '12px', textAlign: 'right' });
+        const newBtn = button('New state...', () => stateForm());
+        const saveBtn = button('Save Site...', () => { downloadSite(site); fileName = `${site.id || 'site'}.mgtwin.json`; edited = false; render(); });
+        const fromBtn = button('From the drawing', () => fromDrawing());
+        fromBtn.title = 'Make a Site from the drawn network (with a Site loaded, it keeps the states and relays that still fit)';
         actions.append(
             button('Help', () => window.open('templates/tutorials/operating_states_mgtwin.md', '_blank', 'noopener')),
-            button('Load Site...', () => readSiteFile((s, name) => { site = s; fileName = name; chosen = null; render(); })),
+            button('Load Site...', () => readSiteFile((s, name) => { site = s; fileName = name; chosen = null; edited = false; render(); })),
+            fromBtn, newBtn, saveBtn,
             button('Cancel', close),
             button('Apply', () => { setOperatingState(site, chosen, fileName); close(); }, true));
+        actions.querySelectorAll('button').forEach(b => { b.style.marginTop = '6px'; });
         box.appendChild(actions);
+        render();
     });
+}
+
+/** One line for a state: what it runs, what it switches, what it moves. */
+function describeState(i) {
+    const n = (i.energized_source_ids || []).length;
+    const parts = [i.grid_connected === false ? 'islanded' : 'grid', `${n} source${n === 1 ? '' : 's'}`];
+    if ((i.open_switches || []).length) parts.push(`opens ${i.open_switches.join(', ')}`);
+    if ((i.closed_switches || []).length) parts.push(`closes ${i.closed_switches.join(', ')}`);
+    const lf = Object.entries(i.load_factors || {});
+    const same = lf.length > 1 && lf.every(([, v]) => v === lf[0][1]);
+    if (same) parts.push(`loads x${lf[0][1]}`);
+    else if (lf.length) parts.push('loads ' + lf.map(([k, v]) => `${k} x${v}`).join(', '));
+    if (i.settings_group && i.settings_group !== 'A') parts.push(`settings group ${i.settings_group}`);
+    return (i.description ? i.description + ' - ' : '') + parts.join('; ');
+}
+
+/** A Site id from the file's name: 'cigre_mv.drawio' -> 'CIGRE_MV'. */
+function siteIdOf(ui) {
+    let t = '';
+    try { t = ui.getCurrentFile() ? ui.getCurrentFile().getTitle() : ''; } catch (e) { /* no file */ }
+    return (t.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'DRAWN').toUpperCase();
+}
+
+function downloadSite(site) {
+    const blob = new Blob([JSON.stringify(site, null, 1)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${site.id || 'site'}.mgtwin.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
 // The drawn network as the studies send it (their shared payload builder), a load flow's parameters in cell '0'.
@@ -293,6 +468,12 @@ function findingsTable(out) {
         table.appendChild(tr);
     }
     wrap.appendChild(table);
+    for (const n of out.notes || []) {
+        const d = document.createElement('div');
+        d.textContent = n;
+        Object.assign(d.style, { color: '#555', fontSize: '12px', margin: '0 0 8px', padding: '4px 8px', background: '#f4f6fa', borderRadius: '4px' });
+        wrap.appendChild(d);
+    }
     for (const sev of ['fail', 'warn']) {
         const items = (out.findings || []).filter(f => f.severity === sev);
         if (!items.length) continue;
@@ -324,16 +505,37 @@ function findingsTable(out) {
     return wrap;
 }
 
+/** mgtwin's gates on the drawn network, with the loaded Site's states and relays: the backend's answer. */
+export async function checkDesignResult(ui) {
+    const diagram = drawnNetwork(ui.editor.graph);
+    const template = current.site || undefined;
+    const response = await fetch(backendUrl('/mgtwin/check'), {
+        method: 'POST', mode: 'cors', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ diagram, site_id: (template && template.id) || siteIdOf(ui), template })
+    });
+    const out = await response.json();
+    if (!response.ok || out.error) throw new Error(out.message || response.status);
+    return { ...out, site_loaded: !!template };
+}
+
+/** Choose a state of the loaded Site (null: the drawn state). False when no Site is loaded or it has no such state. */
+export function chooseOperatingState(stateId) {
+    if (!current.site || (stateId && !(current.site.islands || []).some(i => i.id === stateId))) return false;
+    setOperatingState(current.site, stateId || null);
+    return true;
+}
+
+/** The loaded Site and its states, for the Copilot: {site, file, active, states: [{id, summary}]}, or null. */
+export function siteStates() {
+    if (!current.site) return null;
+    return { site: current.site.id || '', file: current.fileName || '', active: current.stateId || null,
+             states: (current.site.islands || []).map(i => ({ id: i.id, summary: describeState(i) })) };
+}
+
 async function checkDesign(ui) {
     try {
-        const diagram = drawnNetwork(ui.editor.graph);
-        const template = current.site || undefined;
-        const response = await fetch(backendUrl('/mgtwin/check'), {
-            method: 'POST', mode: 'cors', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ diagram, site_id: (template && template.id) || 'DRAWN', template })
-        });
-        const out = await response.json();
-        if (!response.ok || out.error) throw new Error(out.message || response.status);
+        const out = await checkDesignResult(ui);
+        const template = out.site_loaded;
         modal(`Check design - ${out.site_id}` + (template ? '' : ' (no Site loaded: the drawn state only)'), (box, close) => {
             box.appendChild(findingsTable(out));
             const actions = document.createElement('div');
@@ -353,16 +555,11 @@ async function exportSite(ui) {
         const template = current.site || undefined;
         const response = await fetch(backendUrl('/mgtwin/site'), {
             method: 'POST', mode: 'cors', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ diagram, site_id: (template && template.id) || 'DRAWN', template })
+            body: JSON.stringify({ diagram, site_id: (template && template.id) || siteIdOf(ui), template })
         });
         const out = await response.json();
         if (!response.ok || out.error) throw new Error(out.message || response.status);
-        const blob = new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `${out.id || 'site'}.mgtwin.json`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        downloadSite(out);
     } catch (err) {
         alert(`The diagram could not be exported as a Site: ${err.message}`);
     }
