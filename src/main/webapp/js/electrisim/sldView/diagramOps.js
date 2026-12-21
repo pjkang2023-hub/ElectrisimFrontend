@@ -6,11 +6,37 @@
  * Edits go through the new SLD view's own code (createElement, connectEnds, moveCells), so they are
  * the same elements and wires the view makes by hand. One edit_diagram call is one undo step; if any
  * operation in it fails, the step is undone and nothing is left changed.
+ *
+ * Diagram names (21 Dec 2026): both tools take an optional `diagram`, the name of a sub-diagram (see
+ * subDiagrams.js; "Diagram 1" is the network as drawn). read_diagram then lists only the elements shown
+ * there, at their places in it. edit_diagram then moves elements within that diagram only, and adds
+ * new elements to it as well as to the network. Its ops show / hide put elements on or off a diagram,
+ * and new_diagram makes one. Parameters, wires and deletions always act on the one network.
  */
 
 import { BUS_TYPES, busPort, busPortInLine, portPoint, checkConnection } from './ports.js';
 import { createElement, connectEnds } from './authoring.js';
 import { readCatalog } from './palette.js';
+import { listDiagrams, diagramName, refId, netCellOf, createDiagram, addToDiagram, refsTo, SubDiagramSource } from './subDiagrams.js';
+
+const MAIN = 'diagram 1';
+
+/** The sub-diagram layer a name gives (null for Diagram 1 or no name); throws with the names when unknown. */
+function diagramLayer(model, name) {
+    const want = String(name ?? '').trim().toLowerCase();
+    if (!want || want === MAIN) return null;
+    const layer = listDiagrams(model).find((l) => diagramName(l).trim().toLowerCase() === want);
+    if (!layer) {
+        const names = ['Diagram 1', ...listDiagrams(model).map(diagramName)];
+        throw new Error(`No diagram named ${JSON.stringify(String(name))}; the diagrams are: ${names.join(', ')}`);
+    }
+    return layer;
+}
+
+/** A network element's reference in a diagram layer, or null. */
+function refIn(model, layer, cell) {
+    return (model.getChildren(layer) || []).find((r) => refId(r) === cell.id) || null;
+}
 
 const MAX_ELEMENTS = 400;
 const typeOf = (c) => (c && c.style && (/(?:^|;)shapeELXXX=([^;]+)/.exec(c.style) || [])[1]) || null;
@@ -132,7 +158,19 @@ export function readDiagram(args = {}) {
     const graph = ui && ui.editor && ui.editor.graph;
     if (!graph) return { ok: false, error: 'No diagram is open in Electrisim.' };
     const model = graph.getModel();
-    const all = Object.values(model.cells || {}).filter(isElement);
+    let layer = null;
+    try { layer = diagramLayer(model, args.diagram); } catch (e) { return { ok: false, error: e.message }; }
+    let all = Object.values(model.cells || {}).filter(isElement);
+    const shownAt = new Map();   // network id -> its reference in the asked-for diagram
+    if (layer) {
+        for (const r of model.getChildren(layer) || []) {
+            const net = refId(r) && model.getCell(refId(r));
+            if (net && isElement(net)) shownAt.set(net.id, r);
+        }
+        // a wire element (a Line edge) is shown when both its ends are
+        const top = (c) => { while (c && model.isVertex(model.getParent(c))) c = model.getParent(c); return c; };
+        all = all.filter((c) => shownAt.has(c.id) || (model.isEdge(c) && shownAt.has((top(c.source) || {}).id) && shownAt.has((top(c.target) || {}).id)));
+    }
     const counts = {};
     all.forEach((c) => { const t = typeOf(c); counts[t] = (counts[t] || 0) + 1; });
     let els = all;
@@ -143,14 +181,26 @@ export function readDiagram(args = {}) {
     }
     const results = args.include_results ? resultsOf(graph) : null;
     const opts = { all: !!args.all_params || (Array.isArray(args.ids) && args.ids.length > 0), results };
-    const listed = els.slice(0, MAX_ELEMENTS).map((c) => describe(graph, c, opts));
+    const listed = els.slice(0, MAX_ELEMENTS).map((c) => {
+        const d = describe(graph, c, opts);
+        const r = shownAt.get(c.id);
+        if (r && r.geometry) {
+            const g = r.geometry;
+            d.x = round(g.x + g.width / 2); d.y = round(g.y + g.height / 2);
+            const rot = /(?:^|;)rotation=([-0-9.]+)/.exec(r.style || '');
+            if (rot && parseFloat(rot[1])) d.rotation = parseFloat(rot[1]); else delete d.rotation;
+        }
+        return d;
+    });
     let file = null;
     try { const f = ui.getCurrentFile && ui.getCurrentFile(); file = f ? f.getTitle() : null; } catch (e) { /* ignore */ }
     const content = {
         file,
+        diagram: layer ? diagramName(layer) : 'Diagram 1',
+        diagrams: ['Diagram 1', ...listDiagrams(model).map(diagramName)],
         counts,
         elements: listed,
-        selection: graph.getSelectionCells().filter(isElement).map((c) => c.id),
+        selection: graph.getSelectionCells().map((c) => netCellOf(model, c)).filter(isElement).map((c) => c.id),
     };
     if (els.length > MAX_ELEMENTS) content.note = `${els.length - MAX_ELEMENTS} more elements not listed: filter by element_type or ids.`;
     if (args.include_types) content.addable_types = [...catalogTypes().keys()].sort();
@@ -270,10 +320,19 @@ export async function editDiagram(args = {}) {
     if (!graph) return { ok: false, error: 'No diagram is open in Electrisim.' };
     const ops = Array.isArray(args.ops) ? args.ops : [];
     if (!ops.length) return { ok: false, error: 'No operations given.' };
+    const model = graph.getModel();
+    let layer = null;
+    try { layer = diagramLayer(model, args.diagram); } catch (e) { return { ok: false, error: e.message }; }
     if (typeof window.openSldView !== 'function') await import('./sldViewPane.js');
     const view = await window.openSldView();
     if (!view) return { ok: false, error: 'The new SLD view could not open.' };
-    const model = graph.getModel();
+    // the network is edited as Diagram 1 draws it; the named diagram is shown again afterwards
+    if (view.source.sub) view.setSource(null);
+    const refOf = (c, what) => {
+        const r = refIn(model, layer, c);
+        if (!r) throw new OpError(`${what}: ${c.id} is not shown in "${diagramName(layer)}"; show it first`);
+        return r;
+    };
     const refs = new Map();
     const touched = new Set();
     const created = {};
@@ -312,7 +371,16 @@ export async function editDiagram(args = {}) {
                         }
                         if (!Number.isFinite(dx) || !Number.isFinite(dy)) throw new OpError(`${what}: give x and y (the new centre) or dx and dy`);
                         dx = Math.round(dx / 10) * 10; dy = Math.round(dy / 10) * 10;
-                        if (dx || dy) view.moveCells([c], dx, dy);
+                        if (layer) {
+                            // within the named diagram: its reference moves, Diagram 1 stays
+                            const r = refOf(c, what), g = r.geometry.clone();
+                            if (op.x != null || op.y != null) {
+                                dx = op.x != null ? Math.round((Number(op.x) - (g.x + g.width / 2)) / 10) * 10 : 0;
+                                dy = op.y != null ? Math.round((Number(op.y) - (g.y + g.height / 2)) / 10) * 10 : 0;
+                            }
+                            g.translate(dx, dy);
+                            model.setGeometry(r, g);
+                        } else if (dx || dy) view.moveCells([c], dx, dy);
                         touched.add(c);
                         break;
                     }
@@ -327,7 +395,9 @@ export async function editDiagram(args = {}) {
                         const c = cellFor(op.id, what);
                         const cells = graph.getDeletableCells([c]);
                         if (!cells.length) throw new OpError(`${what}: ${c.id} cannot be deleted`);
+                        const refs = refsTo(model, cells);
                         graph.deleteCells(cells, true);
+                        if (refs.length) graph.deleteCells(refs, false);   // off every diagram too
                         touched.delete(c);
                         break;
                     }
@@ -346,14 +416,57 @@ export async function editDiagram(args = {}) {
                         const cell = createElement(view, entry, p);
                         if (op.params) setParams(model, cell, op.params);
                         if (target) connect(view, cell, target);
+                        if (layer) {
+                            // also on the named diagram: at x/y there, or below the target as it is there
+                            addToDiagram(model, layer, [cell]);
+                            const r = refIn(model, layer, cell);
+                            if (r) {
+                                let q = op.x != null && op.y != null ? { x: Number(op.x), y: Number(op.y) } : null;
+                                const tr = !q && target ? refIn(model, layer, target) : null;
+                                if (tr) q = { x: tr.geometry.x + tr.geometry.width / 2, y: tr.geometry.y + tr.geometry.height / 2 + Math.max(60, entry.h + 30) };
+                                if (q) { const g = r.geometry.clone(); g.x = q.x - g.width / 2; g.y = q.y - g.height / 2; model.setGeometry(r, g); }
+                            }
+                        }
                         touched.add(cell);
                         const key = op.ref != null ? String(op.ref) : `new${i + 1}`;
                         refs.set(key, cell);
                         created[key] = cell.id;
                         break;
                     }
+                    case 'show':
+                    case 'hide': {
+                        if (!layer) throw new OpError(`${what}: give "diagram" (a sub-diagram name); Diagram 1 shows every element`);
+                        const ids = Array.isArray(op.ids) ? op.ids : [op.id];
+                        const cells = ids.map((id) => cellFor(id, what));
+                        if (op.op === 'show') {
+                            addToDiagram(model, layer, cells);
+                            if (cells.length === 1 && op.x != null && op.y != null) {
+                                const r = refIn(model, layer, cells[0]);
+                                if (!r) throw new OpError(`${what}: ${cells[0].id} cannot be shown on a diagram (a wire shows when both its ends do)`);
+                                const g = r.geometry.clone(); g.x = Number(op.x) - g.width / 2; g.y = Number(op.y) - g.height / 2; model.setGeometry(r, g);
+                            }
+                            cells.forEach((c) => touched.add(c));
+                        } else {
+                            const refs = cells.map((c) => refIn(model, layer, c)).filter(Boolean);
+                            if (refs.length) graph.deleteCells(refs, false);
+                        }
+                        break;
+                    }
+                    case 'new_diagram': {
+                        const name = String(op.name ?? '').trim();
+                        if (!name) throw new OpError(`${what}: give the new diagram a name`);
+                        if (name.toLowerCase() === MAIN || listDiagrams(model).some((l) => diagramName(l).trim().toLowerCase() === name.toLowerCase())) {
+                            throw new OpError(`${what}: a diagram named ${JSON.stringify(name)} exists already`);
+                        }
+                        const ids = Array.isArray(op.ids) ? op.ids : [];
+                        const l = createDiagram(model, name, ids.map((id) => cellFor(id, what)));
+                        if (!l) throw new OpError(`${what}: give ids of elements to show in it`);
+                        created[op.ref != null ? String(op.ref) : name] = l.id;
+                        if (!layer) layer = l;   // shown at the end
+                        break;
+                    }
                     default:
-                        throw new OpError(`${what}: unknown op; use set, move, connect, delete or add`);
+                        throw new OpError(`${what}: unknown op; use set, move, connect, delete, add, show, hide or new_diagram`);
                 }
                 done++;
             } catch (e) {
@@ -375,11 +488,16 @@ export async function editDiagram(args = {}) {
         return { ok: false, error: `${failed}. Nothing was changed (${done} earlier operation${done === 1 ? '' : 's'} rolled back).` };
     }
     if (um && um.indexOfNextAdd > beforeIndex) await absorbFollowUps(model, um, um.history[um.indexOfNextAdd - 1], um.indexOfNextAdd);
-    const live = [...touched].filter((c) => model.contains(c));
-    if (live.length) { graph.setSelectionCells(live); try { view.reveal(live[0]); } catch (e) { /* ignore */ } }
+    let live = [...touched].filter((c) => model.contains(c));
+    if (layer && model.contains(layer)) {
+        view.setSource(new SubDiagramSource(graph, layer));
+        const shown = live.map((c) => refIn(model, layer, c)).filter(Boolean);
+        if (shown.length) { graph.setSelectionCells(shown); try { view.reveal(shown[0]); } catch (e) { /* ignore */ } }
+    } else if (live.length) { graph.setSelectionCells(live); try { view.reveal(live[0]); } catch (e) { /* ignore */ } }
     return {
         ok: true,
         content: {
+            diagram: layer && model.contains(layer) ? diagramName(layer) : 'Diagram 1',
             applied: done,
             created,
             changed: live.map((c) => c.id),
