@@ -129,6 +129,7 @@ const ICON = {
     side: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><path d="M8 3v10"/></svg>',
     boxes: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="9" rx="1"/><path d="M4.5 6h7M4.5 8.5h5"/></svg>',
     fit: '<svg viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>',
+    print: '<svg viewBox="0 0 16 16"><path d="M4 6V2h8v4M4 12H2.5V6h11v6H12"/><rect x="4" y="9.5" width="8" height="4.5"/></svg>',
     zin: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4M7 5v4"/></svg>',
     zout: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4"/></svg>',
     route: '<svg viewBox="0 0 16 16"><path d="M2 3h5v10h7"/><circle cx="2" cy="3" r="1.2"/><circle cx="14" cy="13" r="1.2"/></svg>',
@@ -415,6 +416,7 @@ export async function openSldView() {
         + '<span class="sep"></span>'
         + '<input class="sldv-find" type="search" placeholder="Find element" title="Find an element by name and centre it">'
         + `<button data-cmd="fit" title="Fit to window (F, or double-click the background)">${ICON.fit}</button>`
+        + `<button data-cmd="print" title="Print / export: the drawing on an A4-A0 sheet with a title block, to print, PDF or SVG (Ctrl+P)">${ICON.print}</button>`
         + `<button data-cmd="zin" title="Zoom in (+)">${ICON.zin}</button>`
         + `<button data-cmd="zout" title="Zoom out (-)">${ICON.zout}</button>`
         + `<button data-cmd="rot" title="Rotate selection 90° (R; Shift+R the other way)">${ICON.rot}</button>`
@@ -487,8 +489,9 @@ export async function openSldView() {
         if (!b) return;
         const cmd = b.getAttribute('data-cmd');
         // Keys (Ctrl+Z, Delete, R ...) go to the view, not to the button just clicked.
-        if (cmd !== 'close' && cmd !== 'simulate' && cmd !== 'site') setTimeout(() => view.svg && view.svg.focus({ preventScroll: true }), 0);
+        if (cmd !== 'close' && cmd !== 'simulate' && cmd !== 'site' && cmd !== 'print') setTimeout(() => view.svg && view.svg.focus({ preventScroll: true }), 0);
         if (cmd === 'fit') view.fit();
+        else if (cmd === 'print') openSheet(ui, view);
         else if (cmd === 'zin') view.zoom(1.25);
         else if (cmd === 'zout') view.zoom(0.8);
         else if (cmd === 'rot') view.rotateSelection(90);
@@ -559,6 +562,18 @@ export async function openSldView() {
     return view;
 }
 
+/** The Print / export dialog for the new view (sheet.js loads on first use). */
+async function openSheet(ui, view) {
+    const m = await import('./sheet.js');
+    if (!document.getElementById('sldv-sheet-css')) {
+        const st = document.createElement('style');
+        st.id = 'sldv-sheet-css';
+        st.textContent = m.SHEET_CSS;
+        document.head.appendChild(st);
+    }
+    m.openSheetDialog(view, ui);
+}
+
 /** Full window (true) or side by side (false); remembered in this browser. */
 export async function setFull(on) {
     const ui = editorUi();
@@ -614,6 +629,16 @@ function install() {
         else setFull(true);
     });
     full.label = 'New SLD Editor (full window)';
+    // In full-window mode the app's Print (File > Print, Ctrl+P) prints the new view, not the hidden canvas.
+    const printAct = ui.actions.get('print');
+    if (printAct && !printAct._sldv) {
+        const base = printAct.funct;
+        printAct.funct = function () {
+            if (pane && pane.full && pane.view) return openSheet(ui, pane.view);
+            return base.apply(this, arguments);
+        };
+        printAct._sldv = true;
+    }
     full.setToggleAction(true);
     full.setSelectedCallback(() => !!(pane && pane.full));
     const view = ui.menus.get('view');
