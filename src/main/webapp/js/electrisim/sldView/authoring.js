@@ -8,6 +8,7 @@
  */
 
 import { checkConnection } from './ports.js';
+import { routeEdge } from './router.js';
 
 const GRID = 10;
 const snap = (v) => Math.round(v / GRID) * GRID;
@@ -71,6 +72,7 @@ export function connectEnds(view, a, b) {
             const has = (model.getChildren(edge) || []).some((c) => /shapeELXXX=Result/.test(String(c.style || '')));
             if (!has) window.createResultPlaceholder(graph, edge, edge, { logicalShape: 'Result', width: 70, height: 80, positionX: 0.5 });
         }
+        if (edge) routeEdge(view, edge, 'auto');
     } finally {
         model.endUpdate();
     }

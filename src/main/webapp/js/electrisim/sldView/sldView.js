@@ -13,6 +13,7 @@ import { PrimaryDiagramSource } from './diagramSource.js';
 import { IEC_SYMBOLS } from '../sldStyle.js';
 import { portsFor, portPoint, busPort, busPortInLine, checkConnection } from './ports.js';
 import { createElement, connectEnds, runAction, pasteAt, deleteSelection } from './authoring.js';
+import { routeMode, autoWiresOf, wiresForRouteCommand, routeWires, dragSegment, storeRoute } from './router.js';
 
 const PORT_R = 4;          // port dot radius, screen pixels
 const PORT_SNAP = 14;      // how near (screen pixels) the pointer must come to a port
@@ -20,6 +21,20 @@ const PORT_SNAP = 14;      // how near (screen pixels) the pointer must come to 
 const SVG = 'http://www.w3.org/2000/svg';
 const TILE = 1000;
 const GRID = 10;
+
+/**
+ * A hand-shaped wire whose one end moved by (dx, dy): the bend next to that end moves with it
+ * across the end segment, so the wire stays square; the rest of its shape is kept.
+ */
+function followEnd(points, sourceEnd, dx, dy, endPt) {
+    const pts = points.map((p) => new mxPoint(p.x, p.y));
+    const p = pts[sourceEnd ? 0 : pts.length - 1];
+    if (!endPt) return pts;
+    // The end segment runs from the terminal (endPt, before the move) to p: keep it square.
+    if (Math.abs(endPt.x - p.x) < 0.5) p.x += dx;        // vertical: p follows sideways
+    else if (Math.abs(endPt.y - p.y) < 0.5) p.y += dy;   // horizontal: p follows up or down
+    return pts;
+}
 const LOD_TEXT = 0.35;    // below this zoom: no labels, no result tags
 const LOD_SYMBOL = 0.12;  // below this zoom: symbols drawn as plain boxes
 
@@ -518,6 +533,10 @@ export class SldView {
             let mode;
             if (handle) {
                 mode = { kind: 'resize', side: handle.getAttribute('data-handle'), cell: this.model.getCell([...this.selected][0]) };
+            } else if (cell && ev.button === 0 && !(ev.shiftKey || ev.ctrlKey || ev.metaKey) && this.segmentAt(cell, start.m)) {
+                // A wire: drag the segment under the pointer sideways (it becomes hand-shaped).
+                this.graph.setSelectionCell(cell);
+                mode = { kind: 'segment', cell, ...this.segmentAt(cell, start.m) };
             } else if (cell && ev.button === 0) {
                 if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
                     if (this.graph.isCellSelected(cell)) this.graph.removeSelectionCell(cell);
@@ -547,6 +566,13 @@ export class SldView {
                     const w = Math.abs(m.x - start.m.x), h = Math.abs(m.y - start.m.y);
                     mode.box = { x, y, w, h };
                     this.portLayer.innerHTML = `<rect class="band" x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${f1(h)}"/>`;
+                } else if (mode.kind === 'segment') {
+                    const d = Math.round((mode.horiz ? dy : dx) / this.scale / GRID) * GRID;
+                    mode.d = d;
+                    const pts = d ? dragSegment(mode.points, mode.index, d) : mode.points;
+                    const n = this.nodes.get(mode.cell.id);
+                    const path = 'M' + pts.map((p) => f1(p.x) + ' ' + f1(p.y)).join('L');
+                    if (n) for (const pe of n.el.querySelectorAll('path')) pe.setAttribute('d', path);
                 } else {
                     const ddx = dx / this.scale, ddy = dy / this.scale;
                     this.overlay.setAttribute('transform', mode.kind === 'move' ? `translate(${f1(ddx)} ${f1(ddy)})` : '');
@@ -581,7 +607,14 @@ export class SldView {
                 }
                 const ddx = Math.round((e.clientX - start.x) / this.scale / GRID) * GRID;
                 const ddy = Math.round((e.clientY - start.y) / this.scale / GRID) * GRID;
-                if (mode.kind === 'move') {
+                if (mode.kind === 'segment') {
+                    if (mode.d) {
+                        this.model.beginUpdate();
+                        try { storeRoute(this, mode.cell, dragSegment(mode.points, mode.index, mode.d), 'manual'); }
+                        finally { this.model.endUpdate(); }
+                    }
+                    this.redraw([mode.cell]);
+                } else if (mode.kind === 'move') {
                     for (const c of mode.cells) { const n = this.nodes.get(c.id); if (n) n.el.removeAttribute('transform'); }
                     if (ddx || ddy) this.moveCells(mode.cells, ddx, ddy);
                 } else if (mode.kind === 'resize') {
@@ -877,15 +910,25 @@ export class SldView {
             const edges = new Set();
             for (const c of vertices) for (const e of this.model.getEdges(c) || []) edges.add(e);
             for (const c of cells) if (this.model.isEdge(c)) edges.add(c);
+            const reroute = [];
             for (const e of edges) {
                 const s = this.model.getTerminal(e, true), t = this.model.getTerminal(e, false);
-                const both = cells.includes(e) || ((!s || moving.has(this.topLevel(s))) && (!t || moving.has(this.topLevel(t))));
+                const sMoves = !s || moving.has(this.topLevel(s)), tMoves = !t || moving.has(this.topLevel(t));
+                const both = cells.includes(e) || (sMoves && tMoves);
                 const g = this.model.getGeometry(e);
-                if (!both || !g || !g.points || !g.points.length) continue;
+                if (!both && routeMode(e) === 'auto') { reroute.push(e); continue; }
+                if (!g || !g.points || !g.points.length) continue;
                 const ng = g.clone();
-                ng.points = g.points.map((p) => new mxPoint(p.x + dx, p.y + dy));
+                if (both) ng.points = g.points.map((p) => new mxPoint(p.x + dx, p.y + dy));
+                else if (routeMode(e) === 'manual') {
+                    const drawn = this.nodes.get(e.id)?.item?.points;
+                    ng.points = followEnd(g.points, sMoves, dx, dy, drawn && drawn[sMoves ? 0 : drawn.length - 1]);
+                }
+                else continue;
                 this.model.setGeometry(e, ng);
             }
+            this.source.invalidate();
+            if (reroute.length) routeWires(this, reroute);
         } finally {
             this.model.endUpdate();
         }
@@ -898,7 +941,41 @@ export class SldView {
         if (side === 'w') { ng.x += dx; ng.width -= dx; } else { ng.width += dx; }
         if (ng.width < GRID * 2) return;
         this.model.beginUpdate();
-        try { this.model.setGeometry(cell, ng); } finally { this.model.endUpdate(); }
+        try {
+            this.model.setGeometry(cell, ng);
+            this.source.invalidate();
+            const mine = autoWiresOf(this, [cell]);
+            if (mine.length) routeWires(this, mine);
+        } finally { this.model.endUpdate(); }
+    }
+
+    /** Route command: the selected wires (or the wires of selected elements), else every wire. */
+    routeSelection() {
+        const edges = wiresForRouteCommand(this);
+        const n = edges.length ? routeWires(this, edges) : 0;
+        return n;
+    }
+
+    /** The segment of a wire's drawn route nearest p, if p is within reach: {index, horiz, points}. */
+    segmentAt(cell, p) {
+        if (!this.model.isEdge(cell) || /shapeELXXX=Result/.test(String(cell.style || ''))) return null;
+        if (!this.model.getTerminal(cell, true) || !this.model.getTerminal(cell, false)) return null;
+        const n = this.nodes.get(cell.id);
+        const pts = n && n.item && n.item.points;
+        if (!pts || pts.length < 2) return null;
+        let best = null;
+        for (let i = 0; i + 1 < pts.length; i++) {
+            const a = pts[i], b = pts[i + 1];
+            const horiz = Math.abs(a.y - b.y) < 0.5, vert = Math.abs(a.x - b.x) < 0.5;
+            if (!horiz && !vert) return null;          // a slanted wire: no segment drag
+            if (horiz && vert) continue;
+            const d = horiz
+                ? (p.x < Math.min(a.x, b.x) ? Math.min(a.x, b.x) - p.x : p.x > Math.max(a.x, b.x) ? p.x - Math.max(a.x, b.x) : 0) + Math.abs(p.y - a.y)
+                : (p.y < Math.min(a.y, b.y) ? Math.min(a.y, b.y) - p.y : p.y > Math.max(a.y, b.y) ? p.y - Math.max(a.y, b.y) : 0) + Math.abs(p.x - a.x);
+            if (!best || d < best.dist) best = { index: i, horiz, dist: d };
+        }
+        if (!best || best.dist > 8 / this.scale + 2) return null;
+        return { index: best.index, horiz: best.horiz, points: pts.map((q) => ({ x: q.x, y: q.y })) };
     }
 
     rotateSelection(deg) {

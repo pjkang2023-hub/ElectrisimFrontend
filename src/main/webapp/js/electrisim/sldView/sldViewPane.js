@@ -66,6 +66,7 @@ const ICON = {
     fit: '<svg viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>',
     zin: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4M7 5v4"/></svg>',
     zout: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4"/></svg>',
+    route: '<svg viewBox="0 0 16 16"><path d="M2 3h5v10h7"/><circle cx="2" cy="3" r="1.2"/><circle cx="14" cy="13" r="1.2"/></svg>',
     rot: '<svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5V5h-2.5"/></svg>',
     close: '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>',
     pal: '<svg viewBox="0 0 16 16"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>',
@@ -147,6 +148,7 @@ export async function openSldView() {
         + `<button data-cmd="zin" title="Zoom in (+)">${ICON.zin}</button>`
         + `<button data-cmd="zout" title="Zoom out (-)">${ICON.zout}</button>`
         + `<button data-cmd="rot" title="Rotate selection 90° (R; Shift+R the other way)">${ICON.rot}</button>`
+        + `<button data-cmd="route" title="Route wires square around symbols: the selected wires, or the wires of the selected elements, or all wires when nothing is selected (one undo step)">${ICON.route}</button>`
         + `<button data-cmd="del" title="Delete the selection with its wires (Delete)">${ICON.del}</button>`
         + `<button data-cmd="undo" title="Undo (Ctrl+Z)">${ICON.undo}</button>`
         + `<button data-cmd="redo" title="Redo (Ctrl+Y)">${ICON.redo}</button>`
@@ -192,11 +194,14 @@ export async function openSldView() {
         const b = ev.target.closest('button');
         if (!b) return;
         const cmd = b.getAttribute('data-cmd');
+        // Keys (Ctrl+Z, Delete, R ...) go to the view, not to the button just clicked.
+        if (cmd !== 'close') setTimeout(() => view.svg && view.svg.focus({ preventScroll: true }), 0);
         if (cmd === 'fit') view.fit();
         else if (cmd === 'zin') view.zoom(1.25);
         else if (cmd === 'zout') view.zoom(0.8);
         else if (cmd === 'rot') view.rotateSelection(90);
         else if (cmd === 'del') view.deleteSelection();
+        else if (cmd === 'route') { const n = view.routeSelection(); pane.status.textContent = n ? `Routed ${n} wire${n === 1 ? '' : 's'} (Ctrl+Z undoes it)` : 'No wires to route'; }
         else if (cmd === 'undo') ui.actions.get('undo').funct();
         else if (cmd === 'redo') ui.actions.get('redo').funct();
         else if (cmd === 'pal' && pane.palette) { pane.palette.toggle(); b.classList.toggle('on'); }
