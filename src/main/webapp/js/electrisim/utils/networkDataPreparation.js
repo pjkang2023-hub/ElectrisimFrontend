@@ -21,7 +21,8 @@ import {
     COMPONENT_TYPES,
     isSwitchClosedForPowerFlow
 } from '../loadFlow.js';
-import { computeWindTurbinePMw } from '../windTurbineDialog.js';
+import { DC_COMPONENT_TYPES, buildDcPayloadRow } from './dcPayload.js';
+import { computeWindTurbinePMw, windTurbineHasWindData } from '../windTurbineDialog.js';
 import { resolveStorageFixedPf } from '../storageDialog.js';
 import { resolveStorageQSetpoint } from './storageQCapability.js';
 import {
@@ -31,6 +32,14 @@ import {
 } from './windTurbineControllerApply.js';
 import { collectParkControllers } from './parkControllerCollect.js';
 import { clearFaultLocationMarkers } from './faultLocationMarkers.js';
+
+// The reliability study's per-element failure data (blank: the study's defaults): failures per year of the whole
+// element, its repair time, and a breaker's chance of failing to open per demand.
+const RELIABILITY_ATTRS = {
+    rel_failure_rate: { name: 'rel_failure_rate', optional: true },
+    rel_repair_h: { name: 'rel_repair_h', optional: true },
+    rel_p_fail_open: { name: 'rel_p_fail_open', optional: true },
+};
 
 /**
  * Check if the model has load and/or generation elements (for Economic Analysis profile options).
@@ -318,6 +327,11 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
         SSC: 0,
         VSC: 0,
         B2BVSC: 0,
+        dcCapacitor: 0,
+        dcBreaker: 0,
+        dcDiode: 0,
+        dcDcConverter: 0,
+        sst: 0,
         dcLine: 0,
         line: 0
     };
@@ -440,6 +454,14 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
         SSC: [],
         VSC: [],
         B2BVSC: [],
+        dcCapacitor: [],
+        dcBreaker: [],
+        dcDiode: [],
+        dcDcConverter: [],
+        der: [],
+        pcs: [],
+        groundingTransformer: [],
+        sst: [],
         dcLine: [],
         line: []
     };
@@ -557,6 +579,13 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
         
         const baseData = preComputedData.get(cell.id);
 
+        // DC elements: one shared builder, so every study sends them alike.
+        if (DC_COMPONENT_TYPES.includes(componentType)) {
+            const built = buildDcPayloadRow(cell, componentType, counters, model);
+            if (built) componentArrays[built.arrayKey].push(built.row);
+            return;
+        }
+
         switch (componentType) {
             case COMPONENT_TYPES.EXTERNAL_GRID:
                 const externalGrid = {
@@ -618,6 +647,10 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                         XRdp: { name: 'XRdp', optional: true },
                         in_service: { name: 'in_service', optional: true },
                         slack: { name: 'slack', optional: true },
+                        // Reactive limits: studies that drive voltages hard
+                        // (grid-code P-Q / V-Q) hold the machine to them.
+                        min_q_mvar: { name: 'min_q_mvar', optional: true },
+                        max_q_mvar: { name: 'max_q_mvar', optional: true },
                         cost_per_unit_by_currency: { name: 'cost_per_unit_by_currency', optional: true },
                         opf_marginal_cost_eur_per_mwh: { name: 'opf_marginal_cost_eur_per_mwh', optional: true },
                         opf_cp2_eur_per_mw2: { name: 'opf_cp2_eur_per_mw2', optional: true },
@@ -652,6 +685,35 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                         dyn_pss_model: { name: 'dyn_pss_model', optional: true },
                         dyn_pss_A1: { name: 'dyn_pss_A1', optional: true },
                         dyn_pss_A2: { name: 'dyn_pss_A2', optional: true },
+                        dyn_S10: { name: 'dyn_S10', optional: true },
+                        dyn_S12: { name: 'dyn_S12', optional: true },
+                        dyn_neutral_ohm: { name: 'dyn_neutral_ohm', optional: true },
+                        dyn_x0: { name: 'dyn_x0', optional: true },
+                        dyn_shaft_H: { name: 'dyn_shaft_H', optional: true },
+                        dyn_shaft_K: { name: 'dyn_shaft_K', optional: true },
+                        dyn_shaft_F: { name: 'dyn_shaft_F', optional: true },
+                        dyn_shaft_D: { name: 'dyn_shaft_D', optional: true },
+                        dyn_shaft_gen: { name: 'dyn_shaft_gen', optional: true },
+                        dyn_oel_ifd_pu: { name: 'dyn_oel_ifd_pu', optional: true },
+                        dyn_oel_k_s: { name: 'dyn_oel_k_s', optional: true },
+                        dyn_uel_q0_pu: { name: 'dyn_uel_q0_pu', optional: true },
+                        dyn_uel_q1_pu: { name: 'dyn_uel_q1_pu', optional: true },
+                        dyn_pss_MODE: { name: 'dyn_pss_MODE', optional: true },
+                        dyn_pss_A3: { name: 'dyn_pss_A3', optional: true },
+                        dyn_pss_A4: { name: 'dyn_pss_A4', optional: true },
+                        dyn_pss_A5: { name: 'dyn_pss_A5', optional: true },
+                        dyn_pss_A6: { name: 'dyn_pss_A6', optional: true },
+                        dyn_pss_T1: { name: 'dyn_pss_T1', optional: true },
+                        dyn_pss_T2: { name: 'dyn_pss_T2', optional: true },
+                        dyn_pss_T3: { name: 'dyn_pss_T3', optional: true },
+                        dyn_pss_T4: { name: 'dyn_pss_T4', optional: true },
+                        dyn_pss_T5: { name: 'dyn_pss_T5', optional: true },
+                        dyn_pss_T6: { name: 'dyn_pss_T6', optional: true },
+                        dyn_pss_KS: { name: 'dyn_pss_KS', optional: true },
+                        dyn_pss_LSMAX: { name: 'dyn_pss_LSMAX', optional: true },
+                        dyn_pss_LSMIN: { name: 'dyn_pss_LSMIN', optional: true },
+                        dyn_pss_VCU: { name: 'dyn_pss_VCU', optional: true },
+                        dyn_pss_VCL: { name: 'dyn_pss_VCL', optional: true },
                     })
                 };
                 componentArrays.generator.push(generator);
@@ -769,11 +831,15 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                     dyn_wt_DAMP: { name: 'dyn_wt_DAMP', optional: true },
                     dyn_dg_Tg: { name: 'dyn_dg_Tg', optional: true },
                 });
-                windAttrs.p_mw = computeWindTurbinePMw(
-                    windAttrs.wind_speed_ms,
-                    windAttrs.wind_power_curve_json,
-                    windAttrs.wind_curve_approx || 'linear'
-                );
+                // A turbine imported with a fixed output has no wind data; computing
+                // from that gave 0 MW, so every study built here lost the turbine.
+                if (windTurbineHasWindData(windAttrs.wind_speed_ms, windAttrs.wind_power_curve_json)) {
+                    windAttrs.p_mw = computeWindTurbinePMw(
+                        windAttrs.wind_speed_ms,
+                        windAttrs.wind_power_curve_json,
+                        windAttrs.wind_curve_approx || 'linear'
+                    );
+                }
                 const windTurbine = {
                     ...baseData,
                     typ: "Wind Turbine",
@@ -834,6 +900,7 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                     ...getAttributesAsObject(cell, {
                         min_vm_pu: { name: 'min_vm_pu', optional: true },
                         max_vm_pu: { name: 'max_vm_pu', optional: true },
+                        ...RELIABILITY_ATTRS,
                     }),
                 };
                 componentArrays.busbar.push(busbar);
@@ -890,6 +957,7 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                         vm_lower_pu: { name: 'vm_lower_pu', optional: true },
                         vm_upper_pu: { name: 'vm_upper_pu', optional: true },
                         max_loading_percent: { name: 'max_loading_percent', optional: true },
+                        ...RELIABILITY_ATTRS,
                     })
                 };
                 componentArrays.transformer.push(transformer);
@@ -1019,6 +1087,9 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                         vn_kv: 'vn_kv',
                         step: { name: 'step', optional: true },
                         max_step: { name: 'max_step', optional: true },
+                        filter_order: { name: 'filter_order', optional: true },
+                        filter_type: { name: 'filter_type', optional: true },
+                        filter_q: { name: 'filter_q', optional: true },
                         in_service: { name: 'in_service', optional: true },
                         cost_per_unit_by_currency: { name: 'cost_per_unit_by_currency', optional: true }
                     })
@@ -1070,6 +1141,9 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                         dc_it_share_percent: { name: 'dc_it_share_percent', optional: true },
                         dc_ups_hold_s: { name: 'dc_ups_hold_s', optional: true },
                         dc_ride_through_csv: { name: 'dc_ride_through_csv', optional: true },
+                        // A profile from the diagram's load profile library, and how Q follows it.
+                        load_profile_id: { name: 'load_profile_id', optional: true },
+                        load_profile_q_mode: { name: 'load_profile_q_mode', optional: true },
                     })
                 };
                 componentArrays.load.push(load);
@@ -1422,70 +1496,6 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                 componentArrays.SSC.push(SSC);
                 break;
 
-            case COMPONENT_TYPES.DC_BUS:
-                const dcBus = {
-                    typ: `DC Bus${counters.dcBus++}`,
-                    name: cell.mxObjectId.replace('#', '_'),
-                    id: cell.id,
-                    vn_kv: cell.value.attributes[2]?.nodeValue || "0",
-                    userFriendlyName: baseData.userFriendlyName,
-                    ...getAttributesAsObject(cell, {
-                        cost_per_unit_by_currency: { name: 'cost_per_unit_by_currency', optional: true }
-                    })
-                };
-                componentArrays.dcBus.push(dcBus);
-                break;
-
-            case COMPONENT_TYPES.LOAD_DC:
-                const loadDc = {
-                    typ: `Load DC${counters.loadDc++}`,
-                    name: cell.mxObjectId.replace('#', '_'),
-                    id: cell.id,
-                    userFriendlyName: (() => {
-                        if (cell.value && cell.value.attributes) {
-                            for (let i = 0; i < cell.value.attributes.length; i++) {
-                                if (cell.value.attributes[i].nodeName === 'name') {
-                                    return cell.value.attributes[i].nodeValue;
-                                }
-                            }
-                        }
-                        return cell.mxObjectId.replace('#', '_');
-                    })(),
-                    bus: getConnectedBusId(cell),
-                    ...getAttributesAsObject(cell, {
-                        p_mw: 'p_mw',
-                        in_service: { name: 'in_service', optional: true },
-                        cost_per_unit_by_currency: { name: 'cost_per_unit_by_currency', optional: true }
-                    })
-                };
-                componentArrays.loadDc.push(loadDc);
-                break;
-
-            case COMPONENT_TYPES.SOURCE_DC:
-                const sourceDc = {
-                    typ: `Source DC${counters.sourceDc++}`,
-                    name: cell.mxObjectId.replace('#', '_'),
-                    id: cell.id,
-                    userFriendlyName: (() => {
-                        if (cell.value && cell.value.attributes) {
-                            for (let i = 0; i < cell.value.attributes.length; i++) {
-                                if (cell.value.attributes[i].nodeName === 'name') {
-                                    return cell.value.attributes[i].nodeValue;
-                                }
-                            }
-                        }
-                        return cell.mxObjectId.replace('#', '_');
-                    })(),
-                    bus: getConnectedBusId(cell),
-                    ...getAttributesAsObject(cell, {
-                        vm_pu: 'vm_pu',
-                        in_service: { name: 'in_service', optional: true },
-                        cost_per_unit_by_currency: { name: 'cost_per_unit_by_currency', optional: true }
-                    })
-                };
-                componentArrays.sourceDc.push(sourceDc);
-                break;
-
             case COMPONENT_TYPES.SWITCH:
                 if (!cell.edges || cell.edges.length < 2) {
                     const swE = model.getEdges(cell);
@@ -1505,7 +1515,8 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                     momentary_rating_ka: { name: 'momentary_rating_ka', optional: true },
                     rated_voltage_kv: { name: 'rated_voltage_kv', optional: true },
                     contact_parting_cycles: { name: 'contact_parting_cycles', optional: true },
-                    generator_cb: { name: 'generator_cb', optional: true }
+                    generator_cb: { name: 'generator_cb', optional: true },
+                    ...RELIABILITY_ATTRS
                 });
                 const switchElement = {
                     typ: `Switch${counters.switch++}`,
@@ -1524,103 +1535,6 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                         : {}),
                 };
                 componentArrays.switch.push(switchElement);
-                break;
-
-            case COMPONENT_TYPES.VSC:
-                const vsc = {
-                    typ: `VSC${counters.VSC++}`,
-                    name: cell.mxObjectId.replace('#', '_'),
-                    id: cell.id,
-                    userFriendlyName: (() => {
-                        if (cell.value && cell.value.attributes) {
-                            for (let i = 0; i < cell.value.attributes.length; i++) {
-                                if (cell.value.attributes[i].nodeName === 'name') {
-                                    return cell.value.attributes[i].nodeValue;
-                                }
-                            }
-                        }
-                        return cell.mxObjectId.replace('#', '_');
-                    })(),
-                    bus: getConnectedBusId(cell),
-                    ...getAttributesAsObject(cell, {
-                        p_mw: 'p_mw',
-                        vm_pu: 'vm_pu',
-                        sn_mva: 'sn_mva',
-                        rx: 'rx',
-                        max_ik_ka: 'max_ik_ka',
-                        in_service: { name: 'in_service', optional: true },
-                        cost_per_unit_by_currency: { name: 'cost_per_unit_by_currency', optional: true }
-                    })
-                };
-                componentArrays.VSC.push(vsc);
-                break;
-
-            case COMPONENT_TYPES.B2B_VSC:
-                const b2bVsc = {
-                    typ: `B2B VSC${counters.B2BVSC++}`,
-                    name: cell.mxObjectId.replace('#', '_'),
-                    id: cell.id,
-                    userFriendlyName: (() => {
-                        if (cell.value && cell.value.attributes) {
-                            for (let i = 0; i < cell.value.attributes.length; i++) {
-                                if (cell.value.attributes[i].nodeName === 'name') {
-                                    return cell.value.attributes[i].nodeValue;
-                                }
-                            }
-                        }
-                        return cell.mxObjectId.replace('#', '_');
-                    })(),
-                    ...getAttributesAsObject(cell, {
-                        bus1: 'bus1',
-                        bus2: 'bus2',
-                        p_mw: 'p_mw',
-                        vm1_pu: 'vm1_pu',
-                        vm2_pu: 'vm2_pu',
-                        sn_mva: 'sn_mva',
-                        rx: 'rx',
-                        max_ik_ka: 'max_ik_ka',
-                        in_service: { name: 'in_service', optional: true },
-                        cost_per_unit_by_currency: { name: 'cost_per_unit_by_currency', optional: true }
-                    })
-                };
-                componentArrays.B2BVSC.push(b2bVsc);
-                break;
-
-            case COMPONENT_TYPES.DC_LINE:
-                const dcLine = {
-                    typ: `DC Line${counters.dcLine++}`,
-                    name: cell.mxObjectId.replace('#', '_'),
-                    id: cell.id,
-                    userFriendlyName: (() => {
-                        if (cell.value && cell.value.attributes) {
-                            for (let i = 0; i < cell.value.attributes.length; i++) {
-                                if (cell.value.attributes[i].nodeName === 'name') {
-                                    return cell.value.attributes[i].nodeValue;
-                                }
-                            }
-                        }
-                        return cell.mxObjectId.replace('#', '_');
-                    })(),
-                    bus: getConnectedBusId(cell),
-                    ...getAttributesAsObject(cell, {
-                        p_mw: 'p_mw',
-                        loss_percent: 'loss_percent',
-                        loss_mw: 'loss_mw',
-                        vm_from_pu: 'vm_from_pu',
-                        vm_to_pu: 'vm_to_pu',
-                        in_service: { name: 'in_service', optional: true },
-                        cost_per_unit_by_currency: { name: 'cost_per_unit_by_currency', optional: true },
-                        max_p_mw: { name: 'max_p_mw', optional: true },
-                        min_q_from_mvar: { name: 'min_q_from_mvar', optional: true },
-                        max_q_from_mvar: { name: 'max_q_from_mvar', optional: true },
-                        min_q_to_mvar: { name: 'min_q_to_mvar', optional: true },
-                        max_q_to_mvar: { name: 'max_q_to_mvar', optional: true },
-                        opf_marginal_cost_eur_per_mwh: { name: 'opf_marginal_cost_eur_per_mwh', optional: true },
-                        opf_cp2_eur_per_mw2: { name: 'opf_cp2_eur_per_mw2', optional: true },
-                        opf_cost_currency: { name: 'opf_cost_currency', optional: true },
-                    })
-                };
-                componentArrays.dcLine.push(dcLine);
                 break;
 
             case COMPONENT_TYPES.LINE:
@@ -1661,6 +1575,31 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                         endtemp_degree: { name: 'endtemp_degree', optional: true },
                         cost_per_unit_by_currency: { name: 'cost_per_unit_by_currency', optional: true },
                         max_loading_percent: { name: 'max_loading_percent', optional: true },
+                        // The EMT study's frequency-dependent model and its geometry.
+                        fd_line: { name: 'fd_line', optional: true },
+                        fd_height_m: { name: 'fd_height_m', optional: true },
+                        fd_spacing_m: { name: 'fd_spacing_m', optional: true },
+                        fd_radius_m: { name: 'fd_radius_m', optional: true },
+                        fd_rdc_ohm_per_km: { name: 'fd_rdc_ohm_per_km', optional: true },
+                        fd_rho_ohm_m: { name: 'fd_rho_ohm_m', optional: true },
+                        fd_kind: { name: 'fd_kind', optional: true },
+                        fd_core_radius_m: { name: 'fd_core_radius_m', optional: true },
+                        fd_core_rdc_ohm_per_km: { name: 'fd_core_rdc_ohm_per_km', optional: true },
+                        fd_insulation_radius_m: { name: 'fd_insulation_radius_m', optional: true },
+                        fd_sheath_thickness_m: { name: 'fd_sheath_thickness_m', optional: true },
+                        fd_sheath_rdc_ohm_per_km: { name: 'fd_sheath_rdc_ohm_per_km', optional: true },
+                        fd_eps_r: { name: 'fd_eps_r', optional: true },
+                        fd_bonding: { name: 'fd_bonding', optional: true },
+                        fd_formation: { name: 'fd_formation', optional: true },
+                        fd_depth_m: { name: 'fd_depth_m', optional: true },
+                        fd_jacket_radius_m: { name: 'fd_jacket_radius_m', optional: true },
+                        fd_major_sections: { name: 'fd_major_sections', optional: true },
+                        fd_sections: { name: 'fd_sections', optional: true },
+                        fd_transposed: { name: 'fd_transposed', optional: true },
+                        fd_conductors: { name: 'fd_conductors', optional: true },
+                        fd_transform_hz: { name: 'fd_transform_hz', optional: true },
+                        fd_sheath_model: { name: 'fd_sheath_model', optional: true },
+                        ...RELIABILITY_ATTRS,
                     })
                 };
 
@@ -1749,7 +1688,15 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
     addComponents(componentArrays.dcBus);
     addComponents(componentArrays.loadDc);
     addComponents(componentArrays.sourceDc);
+    addComponents(componentArrays.dcCapacitor);
     addComponents(componentArrays.dcLine);
+    addComponents(componentArrays.dcBreaker);
+    addComponents(componentArrays.dcDiode);
+    addComponents(componentArrays.dcDcConverter);
+    addComponents(componentArrays.der);
+    addComponents(componentArrays.pcs);
+    addComponents(componentArrays.groundingTransformer);
+    addComponents(componentArrays.sst);
     addComponents(componentArrays.line);
     addComponents(componentArrays.switch);
 

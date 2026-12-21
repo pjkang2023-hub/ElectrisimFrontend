@@ -1,6 +1,6 @@
 import { SIMULATION_FORM_SCROLL_STYLE, SIMULATION_INFO_BANNER_STYLE } from '../utils/dialogStyles.js';
 import { createDialogBracketGroup } from '../utils/dialogBracketGroup.js';
-import { GridCodePqDialog } from './GridCodePqDialog.js';
+import { GridCodePqDialog, GRID_CODE_Q_LIMITS_NOTE } from './GridCodePqDialog.js';
 import { RPCDialog } from './RPCDialog.js';
 
 console.log('GridCodeVqDialog.js LOADED');
@@ -65,6 +65,7 @@ export class GridCodeVqDialog extends GridCodePqDialog {
             'The chart plots Qmax and Qmin at the PCC (red) against the U-Q/Pmax grid-code envelope (blue, Q/Pmax × Pn). ' +
             '<strong>Plant Q dispatch</strong> is local Q on each unit or a <strong>Park Controller</strong> (constant Q at the PoC). ' +
             'Pandapower only. ' +
+            GRID_CODE_Q_LIMITS_NOTE +
             'See the <a href="https://electrisim.com/documentation.html#grid-code-vq" target="_blank" rel="noopener noreferrer">Electrisim documentation</a>.';
     }
 
@@ -167,6 +168,7 @@ export class GridCodeVqDialog extends GridCodePqDialog {
             this._uqTemplateSelect.dispatchEvent(new Event('change'));
             this._applyUqTemplate('entsoe_ppm_uq_inner', { silent: true, fillVoltageLevels: false });
         }
+        this._followPlantForTemplates();
 
         const buttonContainer = document.createElement('div');
         Object.assign(buttonContainer.style, {
@@ -191,21 +193,9 @@ export class GridCodeVqDialog extends GridCodePqDialog {
 
         applyButton.onclick = async (e) => {
             e.preventDefault();
-            try {
-                const hasSub = await this.checkSubscriptionStatus();
-                if (!hasSub) {
-                    cleanupAndClose();
-                    if (window.showSubscriptionModal) window.showSubscriptionModal();
-                    else alert('A subscription is required to use Grid Code Compliance (V-Q) analysis.');
-                    return;
-                }
-                const values = this.getFormValues();
-                if (this.callback) this.callback(values);
-                cleanupAndClose();
-            } catch (error) {
-                console.error('GridCodeVqDialog error:', error);
-                alert('Unable to verify subscription status. Please try again.');
-            }
+            const values = this.getFormValues();
+            if (this.callback) this.callback(values);
+            cleanupAndClose();
         };
 
         buttonContainer.appendChild(cancelButton);

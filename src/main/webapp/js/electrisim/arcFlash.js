@@ -4,6 +4,7 @@ import { ArcFlashDialog } from './dialogs/ArcFlashDialog.js';
 import { ArcFlashResultsDialog } from './dialogs/ArcFlashResultsDialog.js';
 import ENV from './config/environment.js';
 import { prepareNetworkData } from './utils/networkDataPreparation.js';
+import { addSwitchProtectionAttrs } from './protectionCoordination.js';
 import {
     startSimulationProgress,
     settleSimulationProgress,
@@ -107,14 +108,22 @@ IE ${formatNumber(cell.incident_energy_cal_cm2, 2)}
 PPE Cat ${cell.ppe_category ?? 'N/A'}${methodTag}`;
 
                 const parent = resultCell;
-                const existing = findFn ? findFn(graph, parent) : null;
-                if (existing) {
-                    graph.getModel().setValue(existing, resultString);
+                const model = graph.getModel();
+                // A bus's placeholder hangs on its connecting line (connectedTo=<its id>), not under
+                // it: looking only among its children, the result went into a new box and the bus's
+                // own "Click Simulate to generate results" stayed beside it. Fill that one; drop duplicates.
+                const all = window.findAllResultPlaceholdersForComponent
+                    ? window.findAllResultPlaceholdersForComponent(graph, parent) : [];
+                let box = all.length ? all[0].placeholder : (findFn ? findFn(graph, parent) : null);
+                all.slice(1).forEach(({ placeholder }) => { try { model.remove(placeholder); } catch (_) { /* gone */ } });
+                if (box) {
+                    model.setValue(box, resultString);
                 } else if (insertFn) {
-                    insertFn(graph, parent, resultString, { width: 48, height: 48, positionX: 0, positionY: 1.0 });
+                    box = insertFn(graph, parent, resultString, { width: 48, height: 48, positionX: 0, positionY: 1.0 });
                 } else {
-                    graph.insertVertex(parent, null, resultString, 0, 1.0, 48, 48, fallbackStyle, true);
+                    box = graph.insertVertex(parent, null, resultString, 0, 1.0, 48, 48, fallbackStyle, true);
                 }
+                window.fitResultBox?.(graph, box);
             });
         }
     };
@@ -181,6 +190,17 @@ PPE Cat ${cell.ppe_category ?? 'N/A'}${methodTag}`;
                         processor(dataJson[type], graph, _grafka, cellIdMap);
                     }
                 });
+                // Arc flash studies the buses alone: every other box says so rather than
+                // "Click Simulate to generate results".
+                const isBox = (s) => s && s.includes('shapeELXXX=Result');
+                const text = (c) => (typeof c.value === 'string' ? c.value : (c.value?.getAttribute?.('label') || ''));
+                Object.values(model.cells || {}).forEach((box) => {
+                    if (!isBox(model.getStyle(box)) || !/^\s*Click Simulate to generate results\s*$/.test(text(box))) return;
+                    const owner = (/connectedTo=([^;]+)/.exec(model.getStyle(box) || '') || [])[1];
+                    const c = (owner && model.getCell(owner)) || model.getParent(box);
+                    const name = c?.value?.getAttribute?.('userFriendlyName') || c?.value?.getAttribute?.('name') || '';
+                    model.setValue(box, `${name ? name + '\n' : ''}No arc-flash result (buses only)`);
+                });
             } finally {
                 model.endUpdate();
                 if (graph.getView && graph.getView().refresh) {
@@ -233,6 +253,7 @@ PPE Cat ${cell.ppe_category ?? 'N/A'}${methodTag}`;
             const simulationParameters = {
                 typ: 'ArcFlashPandaPower Parameters',
                 electrode_config: values.electrode_config || 'VCB',
+                equipment_mode: values.equipment_mode || 'by_voltage',
                 working_distance_mm: values.working_distance_mm || '455',
                 conductor_gap_mm: values.conductor_gap_mm || '25',
                 enclosure_height_mm: values.enclosure_height_mm || '508',
@@ -240,11 +261,16 @@ PPE Cat ${cell.ppe_category ?? 'N/A'}${methodTag}`;
                 enclosure_depth_mm: values.enclosure_depth_mm || '508',
                 clearing_time_s: values.clearing_time_s || '0.2',
                 clearing_time_min_s: values.clearing_time_min_s || values.clearing_time_s || '0.2',
+                lv_tol_percent: values.lv_tol_percent || '6',
+                clearing_time_mode: values.clearing_time_mode || 'fixed',
+                breaker_opening_s: values.breaker_opening_s || '0.05',
                 user_email: getUserEmail()
             };
 
             try {
                 const obj = prepareNetworkData(b, simulationParameters, { removeResultCells: false });
+                // Clearing by the relays: the switches' Protection tabs go with the network.
+                if (simulationParameters.clearing_time_mode === 'relays') addSwitchProtectionAttrs(b, obj);
                 console.log('Arc flash data prepared:', obj);
                 processNetworkData(ENV.backendUrl + '/', obj, b, grafka);
             } catch (error) {

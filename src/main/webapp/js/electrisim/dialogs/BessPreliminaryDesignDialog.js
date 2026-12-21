@@ -1,6 +1,5 @@
 // BessPreliminaryDesignDialog.js - BESS preliminary design wizard
 import { Dialog } from '../Dialog.js';
-import { ensureSubscriptionFunctions } from '../ensureSubscriptionFunctions.js';
 import {
     SIMULATION_FORM_SCROLL_STYLE,
     SIMULATION_INFO_BANNER_STYLE,
@@ -203,7 +202,12 @@ export class BessPreliminaryDesignDialog extends Dialog {
             pcsPerWinding: Number(v('pcsPerWinding', 2)) === 4 ? 4 : 2,
             umin_pu: Number(v('umin_pu', 0.95)) || 0.95,
             auxP_MW: Number(v('auxP_MW', 0.5)) || 0,
+            auxQ_Mvar: Number(v('auxQ_Mvar', 0.1)) || 0,
+            hvTrafoEnabled: String(v('hvTrafoEnabled', true)) !== 'false',
+            stringVkPercent: this._isEdited('stringVkPercent') ? Number(v('stringVkPercent', 6)) : 6,
+            hvVkPercent: this._isEdited('hvVkPercent') ? Number(v('hvVkPercent', 8)) : 8,
             mvVoltage_kV: Number(v('mvVoltage_kV', 33)) || 33,
+            hvVoltage_kV: Number(v('hvVoltage_kV', 132)) || 132,
         });
         const sugRatings = suggestedRatingValues(s);
         // A rating the user typed in is kept; the rest follow the POC inputs.
@@ -238,6 +242,9 @@ export class BessPreliminaryDesignDialog extends Dialog {
             }),
             this._field('lvVoltage_kV', 'LV / PCS voltage (kV)', v('lvVoltage_kV', 0.69)),
             this._field('useQCurve', 'Use PCS P–Q capability curve', v('useQCurve', false), 'checkbox'),
+            this._field('pcsPair', 'Draw each PCS and its battery as separate elements', v('pcsPair', false), 'checkbox', null, {
+                description: 'The microgrid pair: a PCS (grid-following) and a Battery with its own energy, voltage and C-rates behind it, so the load flow reports its state of charge and DC side, and the short-circuit studies its current limit. Unticked: a Storage element with a Source DC rack, as before. The preliminary design study runs on either.',
+            }),
             this._section('HV cable to BESS site (optional)'),
             this._field('hvCableEnabled', 'HV cable between grid POC and plant substation', v('hvCableEnabled', false), 'checkbox', null, {
                 description: 'When the contractual POC is at the DSO substation and the BESS HV/MV transformer is at the customer site, enable this to insert an HV line and a BESS_HV bus between POC_HV and the plant transformer. Grid-code P/Q and envelope cases stay at POC_HV.',
@@ -357,6 +364,7 @@ export class BessPreliminaryDesignDialog extends Dialog {
             pcsPerWinding: int('pcsPerWinding', 2) === 4 ? 4 : 2,
             specifyQDirectly: raw.specifyQDirectly === true || raw.specifyQDirectly === 'true',
             useQCurve: raw.useQCurve === true || raw.useQCurve === 'true',
+            pcsPair: raw.pcsPair === true || raw.pcsPair === 'true',
             tapSweep: raw.tapSweep === true || raw.tapSweep === 'true',
             hvTrafoEnabled: !(raw.hvTrafoEnabled === false || raw.hvTrafoEnabled === 'false'),
             oltcEnabled: true,
@@ -376,20 +384,6 @@ export class BessPreliminaryDesignDialog extends Dialog {
             out.pocQ_Mvar = qFromPPf(out.pocP_MW, out.powerFactor);
         }
         return out;
-    }
-
-    async checkSubscriptionStatus() {
-        try {
-            if (typeof ensureSubscriptionFunctions === 'function') {
-                await ensureSubscriptionFunctions();
-            }
-            if (typeof window.checkSubscriptionStatus === 'function') {
-                return await window.checkSubscriptionStatus();
-            }
-            return false;
-        } catch (e) {
-            throw e;
-        }
     }
 
     show(callback) {
@@ -682,16 +676,6 @@ export class BessPreliminaryDesignDialog extends Dialog {
             runBtn.disabled = true;
             runBtn.textContent = 'Starting…';
             try {
-                const hasSub = await this.checkSubscriptionStatus();
-                if (!hasSub) {
-                    this.closeDialog();
-                    if (typeof window.showSubscriptionModal === 'function') {
-                        window.showSubscriptionModal();
-                    } else {
-                        alert('A subscription is required to run BESS Preliminary Design.');
-                    }
-                    return;
-                }
                 // destroy() clears this.callback, so capture it before closing.
                 const onRun = this.callback;
                 const params = preparePlantParams();

@@ -707,10 +707,29 @@
         };
     }
 
-    function upsertFlowArrowOverlay(graph, branchCell, directionInfo, arrowOpts) {
+    /** Arrows by branch key and by parent cell, built once per batch instead of a scan per branch. */
+    function buildFlowArrowIndex(model) {
+        var byKey = new Map();
+        var byParent = new Map();
+        var cells = model.cells || {};
+        for (var id in cells) {
+            if (!Object.prototype.hasOwnProperty.call(cells, id)) continue;
+            var c = cells[id];
+            if (!isFlowArrowCell(c)) continue;
+            var m = /(?:^|;)flowBranch=([^;]+)/.exec(c.style || '');
+            if (m && !byKey.has(m[1])) byKey.set(m[1], c);
+            var par = model.getParent(c);
+            if (par && !byParent.has(par)) byParent.set(par, c);
+        }
+        return { byKey: byKey, byParent: byParent };
+    }
+
+    function upsertFlowArrowOverlay(graph, branchCell, directionInfo, arrowOpts, batch) {
         var model = graph.getModel();
         var branchKey = getFlowBranchKey(branchCell);
-        var existing = findFlowArrowForBranch(model, branchCell);
+        var existing = batch && batch.index
+            ? ((branchKey && batch.index.byKey.get(String(branchKey))) || batch.index.byParent.get(branchCell) || null)
+            : findFlowArrowForBranch(model, branchCell);
         var appearance = flowArrowAppearance(graph, branchCell, model, directionInfo, arrowOpts);
         var style = triangleStyle(appearance.cardinal, branchKey, appearance.color);
         var w = appearance.w;
@@ -751,10 +770,64 @@
             model.endUpdate();
         }
 
-        if (arrowCell) {
+        if (arrowCell && batch) {
+            batch.toBack.push(arrowCell);
+            if (branchKey) batch.index.byKey.set(String(branchKey), arrowCell);
+        } else if (arrowCell) {
             sendFlowArrowToBack(graph, arrowCell);
         }
         return !!arrowCell;
+    }
+
+    // Every branch used to paint in its own animation frame: a view validate, a model update and an
+    // orderCells each, i.e. three full redraws per line (31 s on case300, hours on GB). The paints
+    // queued in one frame now share one validate, one model update and one orderCells.
+    var flowPaintQueue = [];
+    var flowPaintScheduled = false;
+
+    function scheduleFlowPaint(job) {
+        flowPaintQueue.push(job);
+        if (flowPaintScheduled) return;
+        flowPaintScheduled = true;
+        if (typeof requestAnimationFrame !== 'undefined') requestAnimationFrame(flushFlowPaints);
+        else setTimeout(flushFlowPaints, 0);
+    }
+
+    function flushFlowPaints() {
+        flowPaintScheduled = false;
+        var jobs = flowPaintQueue;
+        flowPaintQueue = [];
+        var byGraph = new Map();
+        jobs.forEach(function (j) {
+            if (!byGraph.has(j.graph)) byGraph.set(j.graph, []);
+            byGraph.get(j.graph).push(j);
+        });
+        byGraph.forEach(function (list, graph) {
+            var model = graph.getModel();
+            var retry = [];
+            var batch = null;
+            try {
+                if (graph.view && typeof graph.view.validate === 'function') graph.view.validate();
+                batch = { index: buildFlowArrowIndex(model), toBack: [] };
+                model.beginUpdate();
+                try {
+                    list.forEach(function (j) {
+                        if (!model.contains(j.branchCell)) return;
+                        var ok = false;
+                        try { ok = upsertFlowArrowOverlay(graph, j.branchCell, j.directionInfo, j.arrowOpts, batch); } catch (err) { ok = false; if (!flushFlowPaints.warned) { flushFlowPaints.warned = true; console.warn('Flow arrow not drawn:', err); } }
+                        if (!ok && j.attempts < 10) { j.attempts += 1; retry.push(j); }
+                    });
+                } finally {
+                    model.endUpdate();
+                }
+                if (batch.toBack.length && typeof graph.orderCells === 'function') {
+                    try { graph.orderCells(false, batch.toBack); } catch (_) { /* ignore */ }
+                }
+            } catch (err) {
+                console.warn('Flow arrows not drawn:', err);
+            }
+            retry.forEach(scheduleFlowPaint);
+        });
     }
 
     function applyActivePowerArrow(graph, branchCell, directionInfo, arrowOpts) {
@@ -763,27 +836,7 @@
         if (!graph || !branchCell || !directionInfo || !directionInfo.hasFlow) return;
         if (!isLineBranchCell(branchCell)) return;
 
-        var attempts = 0;
-        function paint() {
-            if (!graph.getModel().contains(branchCell)) return;
-            if (graph.view && typeof graph.view.validate === 'function') {
-                graph.view.validate();
-            }
-            if (upsertFlowArrowOverlay(graph, branchCell, directionInfo, arrowOpts)) return;
-            if (attempts < 10) {
-                attempts += 1;
-                if (typeof requestAnimationFrame !== 'undefined') {
-                    requestAnimationFrame(paint);
-                } else {
-                    setTimeout(paint, 32);
-                }
-            }
-        }
-        if (typeof requestAnimationFrame !== 'undefined') {
-            requestAnimationFrame(paint);
-        } else {
-            setTimeout(paint, 0);
-        }
+        scheduleFlowPaint({ graph: graph, branchCell: branchCell, directionInfo: directionInfo, arrowOpts: arrowOpts, attempts: 0 });
     }
 
     function formatBranchTerminalQ(qMvar) {

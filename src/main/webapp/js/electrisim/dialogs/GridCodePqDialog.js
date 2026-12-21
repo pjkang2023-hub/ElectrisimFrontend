@@ -27,6 +27,17 @@ function cellAttr(cell, name) {
  * Grid Code Compliance (P-Q) dialog: P-Q/Pmax study with optional Park Controller.
  * Extends RPCDialog for templates and form widgets; no U-Q section.
  */
+/**
+ * Where the grid-code studies take each unit's Q limits from. They said "a
+ * circular Sn-P limit" unless the curve was enabled, but a 2.5 MVA wind farm
+ * at 2 MW got 1.10 Mvar, not 1.5: the default turbine table applies.
+ */
+export const GRID_CODE_Q_LIMITS_NOTE =
+    'Q limits come from each machine’s Q capability data, used here even when its curve is not enabled for load flow. ' +
+    'A wind turbine without its own Q(P,U) table, and a static generator still carrying the default placeholder curve, ' +
+    'get a typical full-converter turbine table (about ±0.44 S<sub>n</sub> at full power). ' +
+    'Other machines, and storage without an enabled curve, get the circular S<sub>n</sub>–P limit. ';
+
 export class GridCodePqDialog extends RPCDialog {
     constructor(editorUi) {
         super(editorUi);
@@ -116,7 +127,7 @@ export class GridCodePqDialog extends RPCDialog {
             },
             {
                 id: 'generatorIds',
-                label: 'Static generators and wind turbines',
+                label: 'Static generators, wind turbines and storage',
                 type: 'multiselect',
                 options: [],
                 bracketGroup: 'plant'
@@ -308,7 +319,7 @@ export class GridCodePqDialog extends RPCDialog {
             'Two- and three-winding DiscreteTapControl and shunt reactor control (DiscreteShuntController and Line P→shunt step) ' +
             'can be enabled independently; shunt on/off still reduces compensation steps before plant Q when the loading limit binds. ' +
             'Pandapower only. Park Q applies to wind turbines and static generators. ' +
-            'Q limits come from each machine’s Q capability tab when that curve is enabled; otherwise a circular S<sub>n</sub>–P limit. ' +
+            GRID_CODE_Q_LIMITS_NOTE +
             'See the <a href="https://electrisim.com/documentation.html#grid-code-pq" target="_blank" rel="noopener noreferrer">Electrisim documentation</a>.';
     }
 
@@ -322,7 +333,8 @@ export class GridCodePqDialog extends RPCDialog {
         const parks = [];
         const shunts = [];
         const plantGens = [];
-        const canvasEq = { trafo2w: false, trafo3w: false, shuntReactor: false, shuntComp: false };
+        const storages = [];
+        const canvasEq ={ trafo2w: false, trafo3w: false, shuntReactor: false, shuntComp: false };
         const cellsArray = model.getDescendants();
 
         cellsArray.forEach((cell) => {
@@ -358,7 +370,26 @@ export class GridCodePqDialog extends RPCDialog {
                     label: `${name || fallback} (${shape})`
                 });
             }
+            if (shape === 'Storage') {
+                storages.push({
+                    value: cell.getId(),
+                    label: `${name || `Storage ${cell.getId()}`} (Storage)`,
+                    bus: this._connectedBusId(cell)
+                });
+            }
         });
+
+        // Storage is a plant unit too: a battery on the plant's bus that could
+        // not be ticked stayed on with the units "off", and its 0.5 MW made
+        // the radial wind farm's PCC "not assessable". Those on the PCC bus
+        // are ticked with the plant's other units there.
+        const genParam = this.parameters.find((p) => p.id === 'generatorIds');
+        const pccDefault = (this.parameters.find((p) => p.id === 'pccBusId')?.options || []).find((o) => o.default);
+        if (genParam && storages.length) {
+            const units = (genParam.options || []).filter((o) => o.value);
+            storages.forEach((s) => { s.checked = Boolean(pccDefault && s.bus === pccDefault.value); });
+            genParam.options = [...units, ...storages];
+        }
 
         const parkParam = this.parameters.find((p) => p.id === 'parkControllerId');
         if (parkParam) {
@@ -388,6 +419,18 @@ export class GridCodePqDialog extends RPCDialog {
         // Exclude-from-P-scaling defaults to none selected (unlike generatorIds).
         this._uncheckExcludeByDefault = true;
         this._canvasEq = canvasEq;
+    }
+
+    _connectedBusId(cell) {
+        const model = this.graph.getModel();
+        let bus = null;
+        (model.getEdges ? model.getEdges(cell) : (cell.edges || [])).forEach((edge) => {
+            const other = edge.source === cell ? edge.target : edge.source;
+            if (!bus && other && /shapeELXXX=Bus(;|$)/.test(String(other.getStyle ? other.getStyle() : other.style))) {
+                bus = other.getId();
+            }
+        });
+        return bus;
     }
 
     _canvasHas(kind) {
@@ -512,6 +555,8 @@ export class GridCodePqDialog extends RPCDialog {
             const n = cellAttr(genCell, 'name') || cellAttr(genCell, 'userFriendlyName') || '';
             cb.checked = names.has(String(n));
         });
+        // Ticked in code, so no change event: rescale the requirement here.
+        if (this._rescaleTemplatesToPlant) this._rescaleTemplatesToPlant();
     }
 
     _openParkControllerDialog() {
@@ -754,6 +799,7 @@ export class GridCodePqDialog extends RPCDialog {
             this._templateSelect.dispatchEvent(new Event('change'));
             this._applyTemplate('entsoe_ppm_inner', { silent: true });
         }
+        this._followPlantForTemplates();
 
         const buttonContainer = document.createElement('div');
         Object.assign(buttonContainer.style, {
@@ -777,21 +823,9 @@ export class GridCodePqDialog extends RPCDialog {
 
         applyButton.onclick = async (e) => {
             e.preventDefault();
-            try {
-                const hasSub = await this.checkSubscriptionStatus();
-                if (!hasSub) {
-                    cleanupAndClose();
-                    if (window.showSubscriptionModal) window.showSubscriptionModal();
-                    else alert('A subscription is required to use Grid Code Compliance (P-Q) analysis.');
-                    return;
-                }
-                const values = this.getFormValues();
-                if (this.callback) this.callback(values);
-                cleanupAndClose();
-            } catch (error) {
-                console.error('GridCodePqDialog error:', error);
-                alert('Unable to verify subscription status. Please try again.');
-            }
+            const values = this.getFormValues();
+            if (this.callback) this.callback(values);
+            cleanupAndClose();
         };
 
         buttonContainer.appendChild(cancelButton);

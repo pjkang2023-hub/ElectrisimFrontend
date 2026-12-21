@@ -1,6 +1,5 @@
 // MotorStartingDialog.js - Motor starting / voltage dip study parameters
 import { Dialog } from '../Dialog.js';
-import { ensureSubscriptionFunctions } from '../ensureSubscriptionFunctions.js';
 
 function parseCellStyle(style) {
     if (!style) return {};
@@ -96,7 +95,9 @@ export class MotorStartingDialog extends Dialog {
             },
             {
                 id: 'reactor_x_pu',
-                label: 'Reactor Reactance (p.u.)',
+                // Relative to the locked-rotor impedance, as the backend uses it
+                // (motor voltage = 1 / (1 + x)); "p.u." alone read as the motor base.
+                label: 'Reactor Reactance (p.u. of the motor\'s locked-rotor impedance)',
                 type: 'number',
                 value: '0.25',
                 min: '0',
@@ -151,6 +152,45 @@ export class MotorStartingDialog extends Dialog {
                 value: '100',
                 min: '1',
                 step: '1'
+            },
+            {
+                // A start lasts seconds: judged against what a branch may carry
+                // for that long (IEC 60076-7), not its continuous rating.
+                id: 'thermal_check',
+                label: 'Dynamic: Branch Thermal Check',
+                type: 'select',
+                options: [
+                    { value: 'short_time', label: 'Short-time, for the start\u2019s duration', default: true },
+                    { value: 'continuous', label: 'Continuous rating' }
+                ]
+            },
+            {
+                id: 'trafo_tau_min',
+                label: 'Dynamic: Transformer Winding Time Constant (min, 0 = by rating: 4 to 2.5 MVA, else 7)',
+                type: 'number',
+                value: '0',
+                min: '0',
+                step: '0.5'
+            },
+            {
+                id: 'line_tau_min',
+                label: 'Dynamic: Line Conductor Time Constant (min)',
+                type: 'number',
+                value: '10',
+                min: '0.1',
+                step: '1'
+            },
+            {
+                // Steady-state: what holds the voltage during the locked-rotor
+                // load flow. ETAP's static start (and IEEE 399) puts each source
+                // behind its impedance, so a generator's bus and the grid's dip too.
+                id: 'source_model',
+                label: 'Steady-state: Sources During the Start',
+                type: 'select',
+                options: [
+                    { value: 'behind_impedance', label: 'Behind their impedance (grid: Ssc min; generator: Ra + jX′d)', default: true },
+                    { value: 'fixed_voltage', label: 'Held at their set voltage (load flow)' }
+                ]
             }
         ];
     }
@@ -159,70 +199,44 @@ export class MotorStartingDialog extends Dialog {
         return '<strong>Motor starting / voltage dip study</strong><br>' +
             'Steady-state mode runs three load flows (before, locked-rotor during start, after) ' +
             'for DOL, soft-start, star-delta, autotransformer, or reactor starting. ' +
-            'Dynamic mode uses ANDES Motor3 with a connect Toggle (DOL / approx. soft-start). ' +
+            'Dynamic mode uses ANDES Motor3 with a connect Toggle (DOL / approx. soft-start), and judges ' +
+            'branch loading against a short-time limit for the start\u2019s duration by default. ' +
             'Motors need <code>lrc_pu</code>, <code>rx</code>, and <code>vn_kv</code>. ' +
             'See the <a href="https://electrisim.com/documentation.html#motor-starting" target="_blank" rel="noopener noreferrer">documentation</a>.';
     }
 
     show(callback) {
         super.show(async (values) => {
-            try {
-                const hasSubscription = await this.checkSubscriptionStatus();
-                if (!hasSubscription) {
-                    if (window.showSubscriptionModal) {
-                        window.showSubscriptionModal();
-                    } else {
-                        alert('A subscription is required to use the Motor Starting analysis feature.');
-                    }
-                    return;
-                }
+            let params;
+            if (values && typeof values === 'object' && !Array.isArray(values) && ('mode' in values || 'starting_method' in values)) {
+                params = values;
+            } else if (Array.isArray(values)) {
+                params = {
+                    mode: values[0],
+                    motor_ids: values[1],
+                    starting_method: values[2],
+                    i_limit_pu: values[3],
+                    at_tap_pu: values[4],
+                    reactor_x_pu: values[5],
+                    voltage_limit_percent: values[6],
+                    thermal_limit_percent: values[7],
+                    t_start: values[8],
+                    t_end: values[9],
+                    frequency: values[10],
+                    sn_mva: values[11],
+                    thermal_check: values[12],
+                    trafo_tau_min: values[13],
+                    line_tau_min: values[14],
+                    source_model: values[15]
+                };
+            } else {
+                params = values || {};
+            }
 
-                let params;
-                if (values && typeof values === 'object' && !Array.isArray(values) && ('mode' in values || 'starting_method' in values)) {
-                    params = values;
-                } else if (Array.isArray(values)) {
-                    params = {
-                        mode: values[0],
-                        motor_ids: values[1],
-                        starting_method: values[2],
-                        i_limit_pu: values[3],
-                        at_tap_pu: values[4],
-                        reactor_x_pu: values[5],
-                        voltage_limit_percent: values[6],
-                        thermal_limit_percent: values[7],
-                        t_start: values[8],
-                        t_end: values[9],
-                        frequency: values[10],
-                        sn_mva: values[11]
-                    };
-                } else {
-                    params = values || {};
-                }
-
-                if (callback) {
-                    callback(params);
-                }
-            } catch (error) {
-                console.error('MotorStartingDialog: Error checking subscription status:', error);
-                alert('Unable to verify subscription status. Please try again.');
+            if (callback) {
+                callback(params);
             }
         });
-    }
-
-    async checkSubscriptionStatus() {
-        try {
-            await ensureSubscriptionFunctions();
-            if (window.checkSubscriptionStatus) {
-                return await window.checkSubscriptionStatus();
-            }
-            if (window.SubscriptionManager && window.SubscriptionManager.checkSubscriptionStatus) {
-                return await window.SubscriptionManager.checkSubscriptionStatus();
-            }
-            return false;
-        } catch (error) {
-            console.error('MotorStartingDialog: Error in checkSubscriptionStatus:', error);
-            return false;
-        }
     }
 }
 

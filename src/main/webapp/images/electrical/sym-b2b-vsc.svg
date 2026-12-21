@@ -1,13 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-72 -26 144 52">
-<rect x="-56" y="-22" width="50" height="44" fill="none" stroke="#1a1a2e" stroke-width="2" rx="3"/>
-    <rect x="6" y="-22" width="50" height="44" fill="none" stroke="#1a1a2e" stroke-width="2" rx="3"/>
-    <text x="-31" y="5" text-anchor="middle" font-family="monospace" font-size="9" font-weight="bold" fill="#1a1a2e">VSC</text>
-    <text x="31" y="5" text-anchor="middle" font-family="monospace" font-size="9" font-weight="bold" fill="#1a1a2e">VSC</text>
-    <line x1="-6" y1="-10" x2="6" y2="-10" stroke="#1a1a2e" stroke-width="2"/>
-    <line x1="-6" y1="10" x2="6" y2="10" stroke="#1a1a2e" stroke-width="1"/>
-    <line x1="-56" y1="0" x2="-66" y2="0" stroke="#1a1a2e" stroke-width="2"/>
-    <line x1="56" y1="0" x2="66" y2="0" stroke="#1a1a2e" stroke-width="2"/>
-    <line x1="-66" y1="0" x2="-72" y2="0" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>
-    <line x1="66" y1="0" x2="72" y2="0" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>
+<g fill="none" stroke="#1a1a2e" stroke-width="7.2" stroke-linecap="butt" stroke-linejoin="round">
+<line x1="-72" y1="0" x2="-54" y2="0"/><rect x="-54" y="-20" width="40" height="40"/><line x1="-54" y1="20" x2="-14" y2="-20" stroke-width="5.4"/><path d="M-48.400000000000006 -9.2 c1.7333333333333334 -3.466666666666667 3.466666666666667 -3.466666666666667 5.2 0 s3.466666666666667 3.466666666666667 5.2 0" stroke-width="5.4"/><line x1="-30.0" y1="7.200000000000003" x2="-19.6" y2="7.200000000000003" stroke-width="5.4"/><line x1="-30.0" y1="10.700000000000003" x2="-19.6" y2="10.700000000000003" stroke-width="5.4" stroke-dasharray="7.49 3.74"/><line x1="-14" y1="-6" x2="14" y2="-6"/><line x1="-14" y1="6" x2="14" y2="6" stroke-dasharray="10.8 7.2"/><rect x="14" y="-20" width="40" height="40"/><line x1="14" y1="20" x2="54" y2="-20" stroke-width="5.4"/><line x1="19.6" y1="-11.2" x2="30.0" y2="-11.2" stroke-width="5.4"/><line x1="19.6" y1="-7.699999999999999" x2="30.0" y2="-7.699999999999999" stroke-width="5.4" stroke-dasharray="7.49 3.74"/><path d="M38.0 10.0 c1.7333333333333334 -3.466666666666667 3.466666666666667 -3.466666666666667 5.2 0 s3.466666666666667 3.466666666666667 5.2 0" stroke-width="5.4"/><line x1="54" y1="0" x2="72" y2="0"/>
+</g>
 </svg>

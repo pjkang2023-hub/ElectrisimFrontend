@@ -1,6 +1,5 @@
 // BessDispatchReversalDialog.js - BESS charge/discharge P-step study (OpenDER + OpenDSS)
 import { Dialog } from '../Dialog.js';
-import { ensureSubscriptionFunctions } from '../ensureSubscriptionFunctions.js';
 
 function _cellLabel(cell, fallback) {
     try {
@@ -55,10 +54,17 @@ function _connectedBusId(cell) {
     return '';
 }
 
-function _defaultPocBusId(buses) {
+/**
+ * A bus named POC (the preliminary-design plant has one), else the battery's
+ * own bus. The highest-voltage non-source bus was the fallback: on the
+ * transmission reference grid a 110 kV bus a 0.1 MW battery on a 0.4 kV
+ * feeder does not move.
+ */
+function _defaultPocBusId(buses, storage) {
     if (!buses.length) return '';
     const namedPoc = buses.find((b) => /poc/i.test(b.name || b.label || ''));
     if (namedPoc) return namedPoc.value;
+    if (storage?.busId && buses.some((b) => b.value === storage.busId)) return storage.busId;
     const notSource = buses.filter((b) => !b.isSource);
     const pool = [...(notSource.length ? notSource : buses)];
     pool.sort((a, b) => (b.vnKv || 0) - (a.vnKv || 0));
@@ -94,6 +100,8 @@ function _scanGraph(graph) {
                 value: id,
                 label: `${_cellLabel(cell, id)} (P=${pMw} MW)`,
                 pMw: parseFloat(pMw) || 0,
+                snMva: parseFloat(_attr(cell, 'sn_mva', '0')) || 0,
+                busId: _connectedBusId(cell),
                 curveOn,
                 voltDep: /^(true|1|yes|on)$/i.test(String(_attr(cell, 'q_cap_voltage_dependent', ''))),
                 qSource
@@ -114,6 +122,16 @@ function _scanGraph(graph) {
     return { buses, storages };
 }
 
+/**
+ * The ramp a battery is screened with: its rating, else its drawn power,
+ * from charging to discharging (+ charge, - discharge). Null when the
+ * drawing gives neither.
+ */
+function _rampFor(meta) {
+    const size = (meta?.snMva > 0) ? meta.snMva : Math.abs(meta?.pMw || 0);
+    return size > 0 ? { start: size, end: -size } : null;
+}
+
 export class BessDispatchReversalDialog extends Dialog {
     constructor(editorUi) {
         super('BESS Dispatch Reversal (OpenDER + OpenDSS)', 'Calculate');
@@ -129,6 +147,8 @@ export class BessDispatchReversalDialog extends Dialog {
         }
 
         this._storageMeta = Object.fromEntries(storages.map((s) => [s.value, s]));
+        this._buses = buses;
+        const ramp = _rampFor(storages[0]) || { start: 45, end: -45 };
 
         this.parameters = [
             {
@@ -142,21 +162,21 @@ export class BessDispatchReversalDialog extends Dialog {
                 id: 'pocBusId',
                 label: 'POC bus (plant HV / grid connection — not the source bus)',
                 type: 'select',
-                value: _defaultPocBusId(buses),
+                value: _defaultPocBusId(buses, storages[0]),
                 options: buses.length ? buses : [{ value: '', label: '(no buses found)' }]
             },
             {
                 id: 'pStartMw',
                 label: 'Start P [MW] (+ charge, − discharge)',
                 type: 'number',
-                value: '45',
+                value: String(ramp.start),
                 step: '1'
             },
             {
                 id: 'pEndMw',
                 label: 'End P [MW] after ramp',
                 type: 'number',
-                value: '-45',
+                value: String(ramp.end),
                 step: '1'
             },
             {
@@ -289,21 +309,6 @@ export class BessDispatchReversalDialog extends Dialog {
             '(choose inject or absorb max below) or when a non-unity PF hits the kVA / curve limit. Unity PF with inverter Q stays at Q = 0.';
     }
 
-    async checkSubscriptionStatus() {
-        try {
-            await ensureSubscriptionFunctions();
-            if (typeof window.checkSubscriptionStatus === 'function') {
-                return await window.checkSubscriptionStatus();
-            }
-            if (window.SubscriptionManager?.checkSubscriptionStatus) {
-                return await window.SubscriptionManager.checkSubscriptionStatus();
-            }
-        } catch (e) {
-            console.warn('BessDispatchReversalDialog subscription check failed', e);
-        }
-        return true;
-    }
-
     show(callback) {
         super.show(async (values) => {
             if (!values) {
@@ -311,34 +316,33 @@ export class BessDispatchReversalDialog extends Dialog {
                 return;
             }
             const form = (values && !Array.isArray(values)) ? values : this.getFormValues();
-            try {
-                const hasSubscription = await this.checkSubscriptionStatus();
-                if (!hasSubscription) {
-                    if (this.modalOverlay?.parentNode) {
-                        document.body.removeChild(this.modalOverlay);
-                    }
-                    if (window.showSubscriptionModal) {
-                        window.showSubscriptionModal();
-                    } else {
-                        alert('A subscription is required to use BESS Dispatch Reversal study.');
-                    }
-                    return;
-                }
-            } catch (e) {
-                console.warn('Subscription check error', e);
-            }
 
-            const meta = this._storageMeta[form.storageId];
-            if (meta && Number.isFinite(meta.pMw) && meta.pMw !== 0) {
-                if (!form.pStartMw || form.pStartMw === '45') {
-                    form.pStartMw = String(meta.pMw);
-                }
-                if (!form.pEndMw || form.pEndMw === '-45') {
-                    form.pEndMw = String(-meta.pMw);
-                }
-            }
+            // The ramp is what the form shows. Default values were swapped
+            // here for the battery's drawn P and its negative, unseen - for a
+            // discharging battery that ran discharge -> charge, the opposite
+            // reversal, so the voltage rise was never screened.
             callback?.(form);
         }, this.parameters);
+        this._followStorageForRamp();
+    }
+
+    /** Choosing another battery sets the ramp to its size and the POC to its bus, in the form. */
+    _followStorageForRamp() {
+        const select = this.inputs?.get('storageId');
+        const start = this.inputs?.get('pStartMw');
+        const end = this.inputs?.get('pEndMw');
+        const poc = this.inputs?.get('pocBusId');
+        if (!select || !start || !end) return;
+        select.addEventListener('change', () => {
+            const meta = this._storageMeta[select.value];
+            const ramp = _rampFor(meta);
+            if (ramp) {
+                start.value = String(ramp.start);
+                end.value = String(ramp.end);
+            }
+            const busId = _defaultPocBusId(this._buses || [], meta);
+            if (poc && busId) poc.value = busId;
+        });
     }
 }
 

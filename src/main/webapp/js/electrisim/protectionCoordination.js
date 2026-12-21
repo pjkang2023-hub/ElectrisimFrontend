@@ -57,7 +57,19 @@ const PROTECTION_ATTRS = [
     'z3_x_ohm',
     't_z1',
     't_z2',
-    't_z3'
+    't_z3',
+    'U_pu',
+    't_u',
+    'bf_time_s',
+    'arc_t_s',
+    'arc_i_a',
+    'arc_block_pcs',
+    'bdiff_i_a',
+    'bdiff_slope',
+    'bdiff_t_s',
+    'intertrip_bus',
+    'alarm_ie_a',
+    'alarm_t_s'
 ];
 
 function readSwitchProtectionAttrs(cell) {
@@ -175,6 +187,18 @@ function downloadProtectionResultsText(dataJson) {
             lines.push(`Scenarios: ${s.n_scenarios}`);
             lines.push(`Tripped (total across scenarios): ${s.n_tripped}`);
             lines.push(`Miscoordination warnings: ${s.n_miscoordination}`);
+            if (s.n_unwanted_trips != null) lines.push(`Unwanted trips: ${s.n_unwanted_trips}`);
+            if (s.n_breaker_failure_uncleared != null) lines.push(`Faults left on if a primary breaker fails: ${s.n_breaker_failure_uncleared}`);
+            if (s.r_fault_ohm) lines.push(`Fault resistance: ${s.r_fault_ohm} ohm`);
+            if (s.max_grounding_duty_percent != null || s.n_grounding_continuous) {
+                lines.push(`Grounding transformers, worst short-time duty (I^2 t of rating): ${s.max_grounding_duty_percent != null ? s.max_grounding_duty_percent.toFixed(2) + ' %' : '-'}`
+                    + `, with a primary breaker failed: ${s.max_grounding_duty_backup_percent != null ? s.max_grounding_duty_backup_percent.toFixed(2) + ' %' : '-'}`
+                    + `; carrying a fault nothing clears (continuous): ${s.n_grounding_continuous || 0}`
+                    + (s.n_grounding_continuous ? `, of which no alarm flags: ${s.n_grounding_continuous_unalarmed || 0}` : ''));
+            }
+            if (s.n_alarms) {
+                lines.push(`Alarms raised: ${s.n_alarms} (${[...new Set((dataJson.scenarios || []).flatMap(sc => sc.alarms || []))].join(', ')})`);
+            }
             lines.push(`Fault type: ${s.fault_type}, case: ${s.case}, t_diff: ${s.t_diff_s}s`);
             if (s.fault_location_mode) {
                 lines.push(`Fault location mode: ${s.fault_location_mode}`);
@@ -203,8 +227,23 @@ function downloadProtectionResultsText(dataJson) {
         scenarios.forEach((sc, idx) => {
             const loc = sc.fault_location_mode === 'bus'
                 ? `bus fault at ${sc.fault_bus ?? '?'}`
-                : `line ${sc.sc_line_id}, fraction=${sc.sc_fraction}, fault bus=${sc.fault_bus ?? '?'}`;
+                : `fault on ${sc.fault_label ?? `line ${sc.sc_line_id}, fraction=${sc.sc_fraction}`}`;
             lines.push(`--- SCENARIO ${idx + 1} (${loc}) ---`);
+            if (Array.isArray(sc.primary_switches)) {
+                lines.push(`  Cleared by: ${sc.primary_switches.join(', ') || '-'}` +
+                    (sc.clearing_time_s != null ? ` in ${sc.clearing_time_s} s` : ' (not all of them trip)'));
+            }
+            (sc.breaker_failure || []).forEach(r => {
+                lines.push(`  If ${r.failed_switch} fails to open: ` + (r.t_clear_s == null ? 'NOT CLEARED'
+                    : `cleared in ${r.t_clear_s} s` + (r.t_clear_50bf_s != null && r.t_clear_50bf_s === r.t_clear_s
+                        ? ` by breaker failure, opening ${(r.opened_by_50bf || []).join(', ')}` : ' by the other relays')));
+            });
+            if (sc.unprotected_sources && sc.unprotected_sources.length) {
+                lines.push(`  WARNING: ${sc.unprotected_sources.join(', ')} feeds the fault with no relayed breaker in between`);
+            }
+            if (sc.unprotected_inverter_sources && sc.unprotected_inverter_sources.length) {
+                lines.push(`  Note: ${sc.unprotected_inverter_sources.join(', ')} (inverter-based) also feed${sc.unprotected_inverter_sources.length === 1 ? 's' : ''} the fault until disconnected by ${sc.unprotected_inverter_sources.length === 1 ? 'its' : 'their'} own protection`);
+            }
             if (sc.short_circuit && sc.short_circuit.ikss_ka != null) {
                 lines.push(`  Short-circuit at fault bus: Ikss=${sc.short_circuit.ikss_ka} kA`);
             }
@@ -229,7 +268,14 @@ function downloadProtectionResultsText(dataJson) {
         if (dataJson.miscoordination && dataJson.miscoordination.length) {
             lines.push('--- MISCOORDINATION ---');
             dataJson.miscoordination.forEach(m => {
-                lines.push(`  primary=${m.primary_user_friendly_name} (t=${m.primary_t_s}s) | backup=${m.backup_user_friendly_name} (t=${m.backup_t_s}s) | Δt=${m.delta_t_s}s (< ${m.required_t_diff_s}s)`);
+                lines.push(`  ${m.fault_label ?? `line ${m.sc_line_id}`}: primary=${m.primary_user_friendly_name} (t=${m.primary_t_s}s) | backup=${m.backup_user_friendly_name} (t=${m.backup_t_s}s) | Δt=${m.delta_t_s}s (< ${m.required_t_diff_s}s)`);
+            });
+            lines.push('');
+        }
+        if (dataJson.unwanted_trips && dataJson.unwanted_trips.length) {
+            lines.push('--- UNWANTED TRIPS ---');
+            dataJson.unwanted_trips.forEach(m => {
+                lines.push(`  ${m.fault_label ?? `line ${m.sc_line_id}`}: ${m.user_friendly_name} trips at ${m.t_trip_s}s; fault cleared by ${(m.primary_switches || []).join(', ')} at ${m.clearing_time_s}s (needs +${m.required_t_diff_s}s)`);
             });
             lines.push('');
         }
@@ -298,6 +344,7 @@ async function buildPayloadFromGraph(graph, dialogValues) {
             ? 'all'
             : String(dialogValues.sc_line_id).trim(),
         sc_fraction: parseFloat(dialogValues.sc_fraction) || 0.5,
+        r_fault_ohm: Math.max(parseFloat(dialogValues.r_fault_ohm) || 0, 0),
         grading_mode: dialogValues.grading_mode || 'auto',
         curve_type: dialogValues.curve_type || 'standard_inverse',
         t_diff: parseFloat(dialogValues.t_diff) || 0.3,
@@ -315,10 +362,14 @@ async function buildPayloadFromGraph(graph, dialogValues) {
     };
 
     const payload = prepareNetworkData(graph, simulationParameters, { removeResultCells: false });
+    return addSwitchProtectionAttrs(graph, payload);
+}
 
-    // Augment Switch entries with their protection_* attributes by reading them
-    // directly from the cell - getAttributesAsObject only collects the keys it
-    // is explicitly given, and protection_* are not part of the default switch map.
+// Augment Switch entries with their protection_* attributes by reading them
+// directly from the cell - getAttributesAsObject only collects the keys it
+// is explicitly given, and protection_* are not part of the default switch map.
+// (The arc flash study's clearing by the relays reads them too.)
+function addSwitchProtectionAttrs(graph, payload) {
     const model = graph.getModel();
     Object.keys(payload).forEach(key => {
         const entry = payload[key];
@@ -328,7 +379,6 @@ async function buildPayloadFromGraph(graph, dialogValues) {
         const protAttrs = readSwitchProtectionAttrs(cell);
         Object.assign(entry, protAttrs);
     });
-
     return payload;
 }
 
@@ -403,5 +453,5 @@ function protectionCoordinationPandaPower(a, b, c) {
 // Expose both as a module export and on window for the legacy Action wiring in app.min.js.
 window.protectionCoordinationPandaPower = protectionCoordinationPandaPower;
 window.downloadProtectionCoordinationReport = downloadProtectionResultsText;
-export { protectionCoordinationPandaPower, downloadProtectionResultsText };
+export { protectionCoordinationPandaPower, downloadProtectionResultsText, addSwitchProtectionAttrs };
 export default protectionCoordinationPandaPower;

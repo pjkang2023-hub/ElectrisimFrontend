@@ -169,11 +169,17 @@
         const asymLoads    = arr('asymmetricloads', 'asymmetric_loads', 'asymmetricLoads');
         const motors       = arr('motors');
         const storages     = arr('storages');
+        const pcs          = arr('pcs');
         const pvSystems    = arr('pvsystems', 'pvSystems');
         const shunts       = arr('shunts');
         const capacitors   = arr('capacitors');
         const impedances   = arr('impedances');
         const dclines      = arr('dclines', 'dcline');
+        // The DC network: its loads, and its sources and stores on the DC side (one behind a PCS
+        // is counted at the PCS). Left out, a data hall's racks - fed through rectifiers and SSTs -
+        // showed as losses, not load: 5.8 of the AI factory's 27.8 MW.
+        const dcLoads      = arr('loadsdc');
+        const dcDers       = arr('ders').filter(r => r && r.coupling !== 'pcs');
 
         // Generation accounting — gross output of every injecting element.
         // pandapower / OpenDSS sign conventions:
@@ -184,6 +190,10 @@
         //   storage:            +p_mw → charging (load), −p_mw → discharging (gen)
         const extSplit  = splitBySign(extGrids);
         const stoSplit  = splitBySign(storages);
+        // A PCS: +p_mw delivers into its AC bus (a source discharging), -p_mw takes from it (charging).
+        const pcsSplit  = splitBySign(pcs);
+        // A DC source or store: +p_mw delivers into its DC bus, -p_mw takes from it.
+        const derSplit  = splitBySign(dcDers);
 
         const genInjectMw  = sumBusInject(generators);
         const sgenInjectMw = sumBusInject(sgens);
@@ -213,6 +223,8 @@
             { label: 'Asymmetric static gens',     value: asymSgenGen,   count: asymSgens.length },
             { label: 'PV systems',                 value: pvInjectMw,    count: pvSystems.length },
             { label: 'Storage (discharge)',        value: stoSplit.neg,  count: storages.length },
+            { label: 'PCS (delivering)',           value: pcsSplit.pos,  count: pcs.length },
+            { label: 'DC sources and stores (delivering)', value: derSplit.pos, count: dcDers.length },
             { label: 'Asymmetric loads (gen)',     value: asymLoadGen,   count: asymLoads.length },
         ].filter(x => x.count > 0 || x.value > 0.0001);
 
@@ -220,7 +232,10 @@
             { label: 'Loads',                      value: sumOf(loads,  'p_mw'), count: loads.length },
             { label: 'Asymmetric loads',           value: asymLoadLoad,          count: asymLoads.length },
             { label: 'Motors',                     value: sumOf(motors, 'p_mw'), count: motors.length },
+            { label: 'DC loads',                   value: sumOf(dcLoads, 'p_mw'), count: dcLoads.length },
+            { label: 'DC stores (charging)',       value: derSplit.neg,          count: dcDers.length },
             { label: 'Storage (charge)',           value: stoSplit.pos,          count: storages.length },
+            { label: 'PCS (charging)',             value: pcsSplit.neg,          count: pcs.length },
             { label: 'Shunt reactors',             value: shuntLoadMw,           count: shunts.length },
             { label: 'Capacitors',                 value: capacitorLoadMw,     count: capacitors.length },
         ].filter(x => x.count > 0 || x.value > 0.0001);
@@ -239,7 +254,7 @@
         // System losses from active-power balance (injections − withdrawals incl. grid export).
         const totalInjections =
             extSplit.pos + genInjectMw + sgenInjectMw + pvInjectMw +
-            asymSgenGen + asymLoadGen + stoSplit.neg;
+            asymSgenGen + asymLoadGen + stoSplit.neg + pcsSplit.pos + derSplit.pos;
         const totalWithdrawals = totalLoad + extSplit.neg;
 
         let totalLosses = 0;
@@ -404,8 +419,8 @@
                 transformers: trafos.length + trafos3w.length,
                 generators:
                     generators.length + sgens.length + asymSgens.length +
-                    extGrids.length + pvSystems.length,
-                loads: loads.length + asymLoads.length + motors.length + storages.length,
+                    extGrids.length + pvSystems.length + pcs.length,
+                loads: loads.length + asymLoads.length + motors.length + storages.length + dcLoads.length,
             },
         };
     }
@@ -457,24 +472,37 @@
 
         const linesSc = Array.isArray(d.lines_sc) ? d.lines_sc : [];
         const trafosSc = Array.isArray(d.trafos_sc) ? d.trafos_sc : [];
+        const trafos3wSc = Array.isArray(d.trafos3w_sc) ? d.trafos3w_sc : [];
         const branchEntities = [];
         for (const row of linesSc) {
             const ik = num(row.ikss_ka) ?? num(row.i_from_ka) ?? num(row.i_to_ka);
             if (ik === null) continue;
             branchEntities.push({
-                kind: 'Line', id: row.id, name: row.name, dialogName: nameOf(row), ikss_ka: ik,
+                kind: 'Line', kindLabel: 'line', id: row.id, name: row.name, dialogName: nameOf(row), ikss_ka: ik,
             });
         }
-        for (const row of trafosSc) {
-            const ik = num(row.ikss_hv_ka) ?? num(row.ikss_lv_ka) ?? num(row.i_hv_ka) ?? num(row.i_lv_ka);
-            if (ik === null) continue;
-            branchEntities.push({
-                kind: 'Trafo', id: row.id, name: row.name, dialogName: nameOf(row), ikss_ka: ik,
-            });
+        // A transformer's duty is its largest winding current. It was ranked
+        // by the HV side - the radial grid's 0.4 kV TA as 0.58 kA, not 29.0 -
+        // so no transformer reached the list, and 3W ones were never read.
+        const largestWinding = (row, sides) => {
+            const vals = sides.map(s => num(row[`ikss_${s}_ka`]) ?? num(row[`i_${s}_ka`])).filter(v => v !== null);
+            return vals.length ? Math.max(...vals) : null;
+        };
+        for (const [rows, sides, kind] of [[trafosSc, ['hv', 'lv'], 'Trafo'],
+                                           [trafos3wSc, ['hv', 'mv', 'lv'], '3W-Trafo']]) {
+            for (const row of rows) {
+                const ik = largestWinding(row, sides);
+                if (ik === null) continue;
+                branchEntities.push({
+                    kind, kindLabel: 'transformer', id: row.id, name: row.name, dialogName: nameOf(row), ikss_ka: ik,
+                });
+            }
         }
 
+        // Buses and branches rank together, so each says what it is: the
+        // radial grid's line LA1 sat among the buses unmarked.
         const topCandidates = [
-            ...busRows.filter(r => r.ikss_ka !== null).map(r => ({ kind: 'Bus', ...r })),
+            ...busRows.filter(r => r.ikss_ka !== null).map(r => ({ kind: 'Bus', kindLabel: 'bus', ...r })),
             ...branchEntities,
         ].sort((a, b) => (b.ikss_ka || 0) - (a.ikss_ka || 0));
 
@@ -488,9 +516,19 @@
             };
         });
 
+        // An earth fault at a bus with no earth return path (behind an ungrounded delta) is 0 kA
+        // by design: the backend says so in its warnings. It is a result, not a missing one.
+        const earthFault = String(d.study_params?.fault_type || '') === '1ph';
         const issues = [];
         for (const r of busRows) {
-            if (r.ikss_ka === null || r.ikss_ka <= 0) {
+            if (earthFault && r.ikss_ka === 0) {
+                issues.push({
+                    severity: 'note',
+                    title: `No earth path — ${r.dialogName || r.name || r.id}`,
+                    detail: 'Behind an ungrounded winding: an earth fault here draws next to nothing (0 kA).',
+                    cellId: r.id, cellName: r.name,
+                });
+            } else if (r.ikss_ka === null || r.ikss_ka <= 0) {
                 issues.push({
                     severity: 'warn',
                     title: `Missing Ikss — ${r.dialogName || r.name || r.id}`,
@@ -560,6 +598,9 @@
         }
         healthScore = Math.max(0, Math.min(100, healthScore));
 
+        const rank = { danger: 0, warn: 1, note: 2 };
+        issues.sort((a, b) => (rank[a.severity] ?? 1) - (rank[b.severity] ?? 1));
+
         return {
             studyMode: 'shortcircuit',
             isAnsi,
@@ -585,7 +626,8 @@
             totalGen: null, totalLoad: null, totalLosses: null, lossPct: null,
             breakdownGen: [], breakdownLoad: [],
             minV: null, maxV: null, minBus: null, maxBus: maxBus,
-            busBuckets: { good: validIk.length, warn: 0, danger: 0, total: busRows.length },
+            busBuckets: { good: validIk.length + (earthFault ? busRows.filter(r => r.ikss_ka === 0).length : 0),
+                          warn: 0, danger: 0, total: busRows.length },
             maxL: null, maxLEntity: null,
             loadingGood: 0, loadingWarn: 0, loadingDanger: 0,
             loadingHeadroomPct: 0,
@@ -752,11 +794,13 @@
             #${PANEL_ID} .ehd-issue:hover { background: #f1f5f9; transform: translateX(2px); }
             #${PANEL_ID} .ehd-issue.danger { border-left-color: ${COLOR_DANGER}; }
             #${PANEL_ID} .ehd-issue.warn   { border-left-color: ${COLOR_WARN}; }
+            #${PANEL_ID} .ehd-issue.note   { border-left-color: #94A3B8; }
             #${PANEL_ID} .ehd-issue-dot {
                 width: 8px; height: 8px; border-radius: 50%; margin-top: 5px; flex-shrink: 0;
             }
             #${PANEL_ID} .ehd-issue.danger .ehd-issue-dot { background: ${COLOR_DANGER}; }
             #${PANEL_ID} .ehd-issue.warn   .ehd-issue-dot { background: ${COLOR_WARN}; }
+            #${PANEL_ID} .ehd-issue.note   .ehd-issue-dot { background: #94A3B8; }
             #${PANEL_ID} .ehd-issue-text { font-size: 11px; line-height: 1.35; flex: 1; }
             #${PANEL_ID} .ehd-issue-title { font-weight: 600; color: ${COLOR_TEXT}; }
             #${PANEL_ID} .ehd-issue-detail { color: ${COLOR_MUTED}; }
@@ -928,11 +972,12 @@
             const cls = classifyLoading(pct);
             const color = cls === 'good' ? COLOR_GOOD : cls === 'warn' ? COLOR_WARN : COLOR_DANGER;
             const w = Math.min(100, pct).toFixed(0);
-            const label = e.dialogName || e.name || e.id || `${e.kind}`;
+            const base = e.dialogName || e.name || e.id || `${e.kind}`;
+            const label = e.kindLabel ? `${base} · ${e.kindLabel}` : base;
             const valueText = e.displayValue != null ? e.displayValue : `${pct.toFixed(0)}%`;
             const tooltip = e.displayValue != null
-                ? `${e.kind}: ${label} — ${e.displayValue}`
-                : `${e.kind}: ${label} — ${pct.toFixed(1)}% loading`;
+                ? `${e.kind}: ${base} — ${e.displayValue}`
+                : `${e.kind}: ${base} — ${pct.toFixed(1)}% loading`;
             const idx = targets.length;
             targets.push({ id: e.id, name: e.name });
             return `
@@ -1070,7 +1115,7 @@
             {
                 label: 'Total Load ⓘ', cls: 'info',
                 value: fmt(m.totalLoad, 2), unit: 'MW',
-                sub: `${m.counts.loads} loads/motors · hover for breakdown`,
+                sub: `${m.counts.loads} loads/motors (AC and DC) · hover for breakdown`,
                 tooltip: loadTooltip,
             },
             {
@@ -1333,7 +1378,7 @@
                     <div class="ehd-section">
                         <div class="ehd-section-title">
                             <span>Critical Issues</span>
-                            <span class="ehd-count">${metrics.issues.length}</span>
+                            <span class="ehd-count">${metrics.issues.filter(i => i.severity !== 'note').length}</span>
                         </div>
                         <div class="ehd-issues">${buildIssues(metrics, targets)}</div>
                     </div>
@@ -1447,7 +1492,7 @@
 Status: ${status.text} (Score ${metrics.healthScore}/100)
 Max Ikss: ${fmt(metrics.maxIk, 2)} kA | Min Ikss: ${fmt(metrics.minIk, 2)} kA
 Max Ip: ${fmt(metrics.maxIp, 2)} kA | Max Ith: ${fmt(metrics.maxIth, 2)} kA
-Buses: ${metrics.counts.buses} | Issues: ${metrics.issues.length}`
+Buses: ${metrics.counts.buses} | Issues: ${metrics.issues.filter(i => i.severity !== 'note').length}`
                     : `Electrisim — Network Health Summary
 Status: ${status.text} (Score ${metrics.healthScore}/100)
 Generation:  ${fmt(metrics.totalGen, 2)} MW

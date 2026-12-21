@@ -167,14 +167,34 @@
             meta.style.cssText = 'flex: 1 1 200px; font-size: 13px; line-height: 1.6; color: #444;';
             const period = this.results.time_stamps?.length
                 ? `${this.results.time_stamps[0]} → ${this.results.time_stamps[this.results.time_stamps.length - 1]}`
-                : `${steps} hour(s)`;
+                : `${steps} ${this.isHourly() ? 'hour(s)' : 'step(s)'}`;
+            // The DC side counted too: "Loads: 4" read as the whole site, its 22 DC racks left out.
+            const dcCount = (kind) => {
+                const n = this.results.dc?.summary?.[kind]?.length || 0;
+                return n ? ` AC, ${n} DC` : '';
+            };
             meta.innerHTML = `
                 <div><strong>Duration:</strong> ${steps} time step(s) &nbsp;·&nbsp; <strong>Period:</strong> ${period}</div>
-                <div><strong>Loads:</strong> ${this.countUnique(this.results.loads, 'name')} &nbsp;·&nbsp;
+                <div><strong>Loads:</strong> ${this.countUnique(this.results.loads, 'name')}${dcCount('loadsdc')} &nbsp;·&nbsp;
                 <strong>Generators:</strong> ${this.countUnique(this.results.sgens, 'name') + this.countUnique(this.results.gens, 'name')} &nbsp;·&nbsp;
-                <strong>Buses:</strong> ${this.countUnique(this.results.busbars, 'name')}</div>
+                <strong>Buses:</strong> ${this.countUnique(this.results.busbars, 'name')}${dcCount('dcbuses')}</div>
             `;
             card.appendChild(meta);
+
+            // What the run did beyond the profiles, e.g. a battery running empty.
+            if (this.results.notes?.length) {
+                const notes = document.createElement('div');
+                notes.style.cssText = `
+                    flex: 1 1 100%; padding: 8px 12px; background: #fff8e1; border: 1px solid #ffe08a;
+                    border-radius: 6px; font-size: 12px; color: #5d4300; line-height: 1.45;
+                `;
+                this.results.notes.forEach(text => {
+                    const line = document.createElement('div');
+                    line.textContent = text;
+                    notes.appendChild(line);
+                });
+                card.appendChild(notes);
+            }
 
             if (!converged && failedSteps.length) {
                 const warn = document.createElement('div');
@@ -279,7 +299,21 @@
                 ));
                 container.appendChild(section);
             }
-            if (!this.results.voltage_statistics && !this.results.loading_statistics) {
+            const trafoStats = this.results.transformer_loading_statistics;
+            if (trafoStats && Object.keys(trafoStats).length) {
+                const section = document.createElement('div');
+                section.innerHTML = '<h3 style="margin:18px 0 8px;font-size:15px;color:#333;">Transformer loading statistics</h3>';
+                section.appendChild(this.buildStatsTable(
+                    ['Transformer', 'Min (%)', 'Max (%)', 'Avg (%)'],
+                    Object.entries(trafoStats).map(([name, s]) => [
+                        name, s.min_loading_percent.toFixed(2), s.max_loading_percent.toFixed(2), s.avg_loading_percent.toFixed(2)
+                    ])
+                ));
+                container.appendChild(section);
+            }
+            this.renderMicrogridStatistics(container);
+            this.renderDcStatistics(container);
+            if (!this.results.voltage_statistics && !this.results.loading_statistics && !this.results.microgrid) {
                 container.innerHTML += '<p style="color:#666;">No statistics available.</p>';
             }
         }
@@ -320,7 +354,7 @@
                 return;
             }
             container.innerHTML = `<p style="font-size:12px;color:#666;margin:0 0 8px;">
-                Bus voltages and powers at every time step. Scroll inside the table to browse all ${this.results.time_steps || ''} hours.
+                Bus voltages and powers at every time step. Scroll inside the table to browse all ${this.results.time_steps || ''} ${this.isHourly() ? 'hours' : 'steps'}.
             </p>`;
             const section = document.createElement('div');
             const buses = [...new Set(this.results.busbars.map(b => b.name))];
@@ -330,14 +364,14 @@
                 buses.forEach(busName => {
                     const busData = this.results.busbars.find(b => b.name === busName && b.time_step === ts);
                     if (busData) {
-                        rows.push([ts, busName, busData.vm_pu.toFixed(4), busData.va_degree.toFixed(2), busData.p_mw.toFixed(2), busData.q_mvar.toFixed(2)]);
+                        rows.push([this.timeLabel(ts), busName, busData.vm_pu.toFixed(4), busData.va_degree.toFixed(2), busData.p_mw.toFixed(2), busData.q_mvar.toFixed(2)]);
                     }
                 });
             });
             const scrollWrap = document.createElement('div');
             scrollWrap.style.cssText = 'max-height:min(480px,50vh);overflow:auto;border:1px solid #e9ecef;border-radius:4px;';
             scrollWrap.appendChild(this.buildStatsTable(
-                ['Hour', 'Bus', 'V (pu)', 'Angle (°)', 'P (MW)', 'Q (MVar)'],
+                [this.isHourly() ? 'Hour' : 'Time (s)', 'Bus', 'V (pu)', 'Angle (°)', 'P (MW)', 'Q (MVar)'],
                 rows
             ));
             section.appendChild(scrollWrap);
@@ -392,6 +426,162 @@
                     })
                 })), '#7b1fa2');
             }
+
+            // Generators, transformers and the external grid were left out -
+            // the most loaded element can be a transformer.
+            this.addSeriesChart(container, this.results.gens, 'Generator active power', 'P (MW)', 'p_mw', timeSteps, '#558b2f');
+            this.addSeriesChart(container, this.results.transformers, 'Transformer loading', 'Loading (%)', 'loading_percent', timeSteps, '#bf360c');
+            this.addSeriesChart(container, this.results.externalgrids, 'External grid active power (+ import)', 'P (MW)', 'p_mw', timeSteps, '#37474f');
+            this.addSeriesChart(container, this.results.storages, 'Battery power (+ charging)', 'P (MW)', 'p_mw', timeSteps, '#00838f');
+            this.addSeriesChart(container, (this.results.storages || []).filter(s => s.soc_percent != null),
+                `Battery state of charge (end of ${this.isHourly() ? 'hour' : 'step'})`, 'SOC (%)', 'soc_percent', timeSteps, '#00838f');
+            this.addMicrogridPlots(container, timeSteps);
+            this.addDcPlots(container, timeSteps);
+        }
+
+        /**
+         * The DC network over time (and the AC breakers and motors), from the reply's per-step
+         * rows (dc.steps). Over its step cap the rows are left out: said so, the Statistics tab
+         * keeping each element's range.
+         */
+        addDcPlots(container, timeSteps) {
+            const dc = this.results.dc;
+            if (!dc) return;
+            if (!dc.steps) {
+                const note = document.createElement('p');
+                note.style.cssText = 'margin:16px 0 8px;font-size:13px;color:#555;';
+                note.textContent = `DC network: per-step results are given up to ${dc.step_cap} steps; `
+                    + 'each DC element\'s range over the run is on the Statistics tab.';
+                container.appendChild(note);
+                return;
+            }
+            // Two elements of one name (two "Bus tie"s) would share a line: each its own.
+            const rowsOf = (kind) => {
+                const rows = dc.steps[kind] || [];
+                const ids = new Map();
+                rows.forEach((r) => {
+                    const key = r.id ?? r.name;
+                    if (!ids.has(key)) ids.set(key, r.name || String(key));
+                });
+                const seen = new Map();
+                const names = new Map();
+                ids.forEach((name, key) => {
+                    const n = (seen.get(name) || 0) + 1;
+                    seen.set(name, n);
+                    names.set(key, n > 1 ? `${name} (${n})` : name);
+                });
+                return rows.map((r) => ({ ...r, name: names.get(r.id ?? r.name) }));
+            };
+            const heading = document.createElement('h3');
+            heading.style.cssText = 'margin:22px 0 8px;font-size:15px;color:#333;';
+            heading.textContent = 'DC network';
+            container.appendChild(heading);
+            const vscs = rowsOf('vscs');
+            this.addSeriesChart(container, rowsOf('dcbuses'), 'DC bus voltage', 'V (pu)', 'vm_pu', timeSteps, '#1565c0');
+            this.addSeriesChart(container, rowsOf('loadsdc'), 'DC load power', 'P (MW)', 'p_mw', timeSteps, '#2e7d32');
+            this.addSeriesChart(container, vscs, 'Rectifier (VSC) AC power', 'P (MW)', 'p_mw', timeSteps, '#ad1457');
+            this.addSeriesChart(container, vscs.filter(r => r.loading_percent != null), 'Rectifier (VSC) loading', 'Loading (%)', 'loading_percent', timeSteps, '#ad1457');
+            this.addSeriesChart(container, rowsOf('ssts'), 'SST MV power', 'P (MW)', 'p_mv_mw', timeSteps, '#6d4c41');
+            this.addSeriesChart(container, rowsOf('ssts'), 'SST loading (most loaded stage)', 'Loading (%)', 'loading_percent', timeSteps, '#6d4c41');
+            this.addSeriesChart(container, rowsOf('dcdcconverters'), 'DC/DC converter input power', 'P (MW)', 'p_in_mw', timeSteps, '#00838f');
+            this.addSeriesChart(container, rowsOf('dcdiodes'), 'DC diode current', 'I (kA)', 'i_ka', timeSteps, '#f9a825');
+            this.addSeriesChart(container, rowsOf('dcbreakers'), 'DC breaker current', 'I (kA)', 'i_ka', timeSteps, '#5d4037');
+            this.addSeriesChart(container, rowsOf('linedcs'), 'DC cable current', 'I (kA)', 'i_from_ka', timeSteps, '#455a64');
+            this.addSeriesChart(container, rowsOf('switches'), 'AC breaker current', 'I (kA)', 'i_ka', timeSteps, '#37474f');
+            this.addSeriesChart(container, rowsOf('motors'), 'Motor active power', 'P (MW)', 'p_mw', timeSteps, '#558b2f');
+        }
+
+        /** The microgrid's sources and stores, their PCS and the smoothing converters. */
+        addMicrogridPlots(container, timeSteps) {
+            const mg = this.results.microgrid;
+            if (!mg) return;
+            const byLabel = rows => (rows || []).map(r => ({ ...r, name: r.label || r.name }));
+            const ders = byLabel(mg.ders);
+            this.addSeriesChart(container, ders, 'Sources and stores: power (+ delivering)', 'P (MW)', 'p_mw', timeSteps, '#6a1b9a');
+            this.addSeriesChart(container, ders.filter(r => r.soc_percent_end != null),
+                `Stores: state of charge (end of ${this.isHourly() ? 'hour' : 'step'})`, 'SOC (%)', 'soc_percent_end', timeSteps, '#6a1b9a');
+            const pcs = byLabel(mg.pcs);
+            this.addSeriesChart(container, pcs, 'PCS active power', 'P (MW)', 'p_mw', timeSteps, '#4527a0');
+            if (new Set(pcs.map(r => Number(r.frequency_hz).toFixed(6))).size > 1) {      // islanded, its frequency moving
+                this.addSeriesChart(container, pcs, 'Islanded frequency', 'f (Hz)', 'frequency_hz', timeSteps, '#4527a0');
+            }
+            (mg.smoothing || []).forEach((sm) => {
+                const series = sm.series || [];
+                const at = key => timeSteps.map(ts => series.find(r => r.time_step === ts)?.[key] ?? null);
+                this.addLineChart(container, `Smoothing - ${sm.label} (${sm.store}, tau ${sm.tau_s} s)`, 'P (MW)', timeSteps, [
+                    { label: 'Racks', data: at('p_rack_mw') },
+                    { label: 'Feed', data: at('p_feed_mw') },
+                    { label: `${sm.store}`, data: at('p_store_mw') },
+                ], '#00695c');
+            });
+        }
+
+        renderMicrogridStatistics(container) {
+            const mg = this.results.microgrid;
+            if (!mg) return;
+            const f = (v, d = 4) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? '-' : Number(v).toFixed(d));
+            const add = (title, headers, rows) => {
+                if (!rows.length) return;
+                const section = document.createElement('div');
+                section.innerHTML = `<h3 style="margin:18px 0 8px;font-size:15px;color:#333;">${title}</h3>`;
+                section.appendChild(this.buildStatsTable(headers, rows));
+                container.appendChild(section);
+            };
+            add('Rack smoothing', ['Converter', 'Store', 'Rack peak (MW)', 'Feed peak (MW)', 'Rack ramp (MW/s)', 'Feed ramp (MW/s)', 'Store peak (MW)', 'Limited steps'],
+                (mg.smoothing || []).map(s => [s.label, s.store, f(s.rack_peak_mw), f(s.feed_peak_mw), f(s.rack_ramp_mw_s, 6), f(s.feed_ramp_mw_s, 6), f(s.store_peak_mw), s.limited_steps]));
+            add('Sources and stores', ['Element', 'Kind', 'Delivered (MWh)', 'Drawn from store (MWh)', 'SOC min (%)', 'SOC max (%)', 'Stored start (MWh)', 'Stored end (MWh)', 'Equivalent full cycles'],
+                (mg.stores || []).map(s => [s.label, s.kind, f(s.delivered_mwh, 6), f(s.drawn_mwh, 6), f(s.soc_min_percent, 2), f(s.soc_max_percent, 2), f(s.stored_start_mwh, 6), f(s.stored_end_mwh, 6), f(s.equivalent_full_cycles, 3)]));
+            add('Dispatch', ['Dispatch', 'Unserved load (MWh)', 'Curtailed PV (MWh)'],
+                [[mg.dispatch ? 'rule-based' : 'off (set points)', f(mg.unserved_mwh, 6), f(mg.curtailed_mwh, 6)]]);
+        }
+
+        /** Each DC element's range over the run (dc.summary): given at any run length. */
+        renderDcStatistics(container) {
+            const summary = this.results.dc?.summary;
+            if (!summary) return;
+            const f = (v, d = 4) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? '-' : Number(v).toFixed(d));
+            const hours = (Number(this.results.time_step_s) || 3600) / 3600;
+            const add = (title, headers, rows) => {
+                if (!rows.length) return;
+                const section = document.createElement('div');
+                section.innerHTML = `<h3 style="margin:18px 0 8px;font-size:15px;color:#333;">${title}</h3>`;
+                section.appendChild(this.buildStatsTable(headers, rows));
+                container.appendChild(section);
+            };
+            const s = (e, k) => e.stats?.[k] || {};
+            const energy = (e, k) => (e.stats?.[k] ? e.stats[k].mean * e.steps * hours : null);
+            add('DC buses', ['Bus', 'V min (pu)', 'V max (pu)', 'V mean (pu)'],
+                (summary.dcbuses || []).map(e => [e.name, f(s(e, 'vm_pu').min), f(s(e, 'vm_pu').max), f(s(e, 'vm_pu').mean)]));
+            add('DC loads', ['Load', 'P min (MW)', 'P max (MW)', 'Energy (MWh)'],
+                (summary.loadsdc || []).map(e => [e.name, f(s(e, 'p_mw').min), f(s(e, 'p_mw').max), f(energy(e, 'p_mw'), 3)]));
+            add('Rectifiers (VSC)', ['VSC', 'P min (MW)', 'P max (MW)', 'Loading max (%)', 'Energy (MWh)'],
+                (summary.vscs || []).map(e => [e.name, f(s(e, 'p_mw').min), f(s(e, 'p_mw').max), f(s(e, 'loading_percent').max, 1), f(energy(e, 'p_mw'), 3)]));
+            add('Solid-state transformers', ['SST', 'P MV max (MW)', 'Loading max (%)', 'Loss (MWh)'],
+                (summary.ssts || []).map(e => [e.name, f(s(e, 'p_mv_mw').max), f(s(e, 'loading_percent').max, 1), f(energy(e, 'loss_mw'), 4)]));
+            add('DC/DC converters', ['Converter', 'P in min (MW)', 'P in max (MW)', 'Loading max (%)', 'Loss (MWh)'],
+                (summary.dcdcconverters || []).map(e => [e.name, f(s(e, 'p_in_mw').min), f(s(e, 'p_in_mw').max), f(s(e, 'loading_percent').max, 1), f(energy(e, 'loss_mw'), 4)]));
+            add('DC diodes', ['Diode', 'I max (kA)', 'Loading max (%)', 'Steps conducting'],
+                (summary.dcdiodes || []).map(e => [e.name, f(s(e, 'i_ka').max), f(s(e, 'loading_percent').max, 1), `${e.flags_true_steps?.conducting ?? 0} / ${e.steps}`]));
+            add('DC breakers', ['Breaker', 'I max (kA)', 'Loading max (%)'],
+                (summary.dcbreakers || []).map(e => [e.name, f(s(e, 'i_ka').max), f(s(e, 'loading_percent').max, 1)]));
+            add('DC cables', ['Cable', 'I max (kA)', 'Loading max (%)', 'Loss (MWh)'],
+                (summary.linedcs || []).map(e => [e.name, f(Math.max(Math.abs(s(e, 'i_from_ka').max ?? 0), Math.abs(s(e, 'i_from_ka').min ?? 0))), f(s(e, 'loading_percent').max, 1), f(energy(e, 'pl_mw'), 4)]));
+            add('AC breakers', ['Breaker', 'I max (kA)'],
+                (summary.switches || []).map(e => [e.name, f(s(e, 'i_ka').max)]));
+            add('Motors', ['Motor', 'P min (MW)', 'P max (MW)', 'Energy (MWh)'],
+                (summary.motors || []).map(e => [e.name, f(s(e, 'p_mw').min), f(s(e, 'p_mw').max), f(energy(e, 'p_mw'), 3)]));
+        }
+
+        addSeriesChart(container, rows, title, yLabel, key, timeSteps, color) {
+            if (!rows?.length) return;
+            const names = [...new Set(rows.map(r => r.name))];
+            this.addLineChart(container, title, yLabel, timeSteps, names.map(name => ({
+                label: name,
+                data: timeSteps.map(ts => {
+                    const d = rows.find(r => r.name === name && r.time_step === ts);
+                    return d ? d[key] : null;
+                })
+            })), color);
         }
 
         resolveProfileDisplayName(technicalId, spec) {
@@ -408,7 +598,8 @@
             const profilesUsed = this.results.profiles_used;
             if (profilesUsed && Object.keys(profilesUsed).length > 0) {
                 Object.entries(profilesUsed).forEach(([technicalId, spec]) => {
-                    const elementName = this.resolveProfileDisplayName(technicalId, spec);
+                    const elementName = this.resolveProfileDisplayName(technicalId, spec)
+                        + (spec.library_profile ? ` (load profile "${spec.library_profile}")` : '');
                     const unit = spec.mode === 'absolute' ? 'MW' : '× base P';
                     this.addLineChart(container, `Input profile — ${elementName}`, spec.mode === 'absolute' ? 'P (MW)' : 'Scale factor',
                         timeSteps.slice(0, spec.values.length),
@@ -426,6 +617,18 @@
                 this.addLineChart(container, 'Generation profile (scale)', 'Scale factor', timeSteps,
                     [{ label: this.results.generation_profile || 'generation', data: this.results.generation_profile_values }], '#558b2f');
             }
+        }
+
+        /** Steps an hour apart, as before seconds-long steps could be chosen. */
+        isHourly() {
+            const step = Number(this.results?.time_step_s);
+            return !(step > 0) || Math.abs(step - 3600) < 1e-9;
+        }
+
+        /** A step's place on the time axis: its hour, or its time in seconds. */
+        timeLabel(step) {
+            if (this.isHourly()) return step;
+            return Number((Number(step) * Number(this.results.time_step_s)).toPrecision(10));
         }
 
         addLineChart(container, title, yLabel, labels, datasets, defaultColor) {
@@ -463,13 +666,13 @@
             try {
                 const chart = new ChartCtor(canvas, {
                     type: 'line',
-                    data: { labels, datasets: chartDatasets },
+                    data: { labels: labels.map(l => this.timeLabel(l)), datasets: chartDatasets },
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
                         plugins: { legend: { display: chartDatasets.length > 1 } },
                         scales: {
-                            x: { title: { display: true, text: 'Hour (time step)' } },
+                            x: { title: { display: true, text: this.isHourly() ? 'Hour (time step)' : 'Time (s)' } },
                             y: { title: { display: true, text: yLabel } }
                         }
                     }
@@ -551,8 +754,9 @@
                     ['Status', this.results.timeseries_converged ? 'Converged' : 'Not converged'],
                     ['Time steps', this.results.time_steps],
                     ['Profile mode', this.results.profile_mode || 'custom'],
-                    ['Load profile preset', this.results.load_profile || ''],
-                    ['Generation profile preset', this.results.generation_profile || '']
+                    // No preset when every element ran its own profile.
+                    ['Load profile preset', this.results.load_profile || 'none (each load its own profile)'],
+                    ['Generation profile preset', this.results.generation_profile || 'none (each generator its own profile)']
                 ]
             });
 
@@ -576,6 +780,34 @@
                 this.results.sgens.forEach(s => rows.push([s.time_step, s.name, s.p_mw, s.q_mvar]));
                 sheets.push({ name: 'res_sgen', rows });
             }
+            if (this.results.gens?.length) {
+                const rows = [['time_step', 'name', 'p_mw', 'q_mvar', 'vm_pu']];
+                this.results.gens.forEach(g => rows.push([g.time_step, g.name, g.p_mw, g.q_mvar, g.vm_pu]));
+                sheets.push({ name: 'res_gen', rows });
+            }
+            if (this.results.transformers?.length) {
+                const rows = [['time_step', 'name', 'loading_percent', 'p_hv_mw', 'q_hv_mvar']];
+                this.results.transformers.forEach(t => rows.push([t.time_step, t.name, t.loading_percent, t.p_hv_mw, t.q_hv_mvar]));
+                sheets.push({ name: 'res_trafo', rows });
+            }
+            if (this.results.externalgrids?.length) {
+                const rows = [['time_step', 'name', 'p_mw', 'q_mvar']];
+                this.results.externalgrids.forEach(e => rows.push([e.time_step, e.name, e.p_mw, e.q_mvar]));
+                sheets.push({ name: 'res_ext_grid', rows });
+            }
+            if (this.results.storages?.length) {
+                const rows = [['time_step', 'name', 'p_mw', 'q_mvar', 'soc_percent', 'energy_mwh']];
+                this.results.storages.forEach(s => rows.push([s.time_step, s.name, s.p_mw, s.q_mvar, s.soc_percent, s.energy_mwh]));
+                sheets.push({ name: 'res_storage', rows });
+            }
+            this.buildDcExportSheets().forEach(s => sheets.push(s));
+            if (this.results.dc?.steps_omitted) {
+                sheets[0].rows.push(['DC per-step rows',
+                    `left out over ${this.results.dc.step_cap} steps: dc_summary gives each element's range`]);
+            }
+            if (this.results.notes?.length) {
+                sheets[0].rows.push([], ['Notes'], ...this.results.notes.map(note => [note]));
+            }
             const profiles = this.results.profiles_used;
             if (profiles && Object.keys(profiles).length) {
                 const rows = [['element', 'element_type', 'mode', 'time_step', 'value']];
@@ -586,6 +818,54 @@
                     });
                 });
                 sheets.push({ name: 'profiles', rows });
+            }
+            return sheets;
+        }
+
+        /**
+         * The DC network's sheets: its per-step rows a sheet a kind (res_dc_<kind>, columns as
+         * the rows carry them), each element's range over the run (dc_summary, at any run
+         * length), and the microgrid's stores and PCS. The export had the AC tables alone.
+         */
+        buildDcExportSheets() {
+            const sheets = [];
+            const SHEET = {
+                dcbuses: 'res_dc_bus', loadsdc: 'res_dc_load', sourcesdc: 'res_dc_source', vscs: 'res_dc_vsc',
+                b2bvscs: 'res_dc_b2b_vsc', ssts: 'res_dc_sst', dcdcconverters: 'res_dc_dcdc', dcdiodes: 'res_dc_diode',
+                dcbreakers: 'res_dc_breaker', linedcs: 'res_dc_line', dccapacitors: 'res_dc_capacitor',
+                ders: 'res_dc_der', pcs: 'res_dc_pcs', switches: 'res_switch', motors: 'res_motor',
+            };
+            const perStep = (name, rows) => {
+                if (!rows?.length) return;
+                const fixed = ['time_step', 'name', 'id'];
+                const keys = [];
+                rows.forEach(r => Object.keys(r).forEach(k => {
+                    if (!fixed.includes(k) && !keys.includes(k) && (r[k] === null || typeof r[k] !== 'object')) keys.push(k);
+                }));
+                const cols = [...fixed, ...keys];
+                sheets.push({ name: name.slice(0, 31), rows: [cols, ...rows.map(r => cols.map(c => r[c] ?? null))] });
+            };
+            const dc = this.results.dc;
+            if (dc?.steps) {
+                Object.entries(dc.steps).forEach(([kind, rows]) => perStep(SHEET[kind] || `res_dc_${kind}`, rows));
+            }
+            if (dc?.summary) {
+                const rows = [['kind', 'name', 'id', 'value', 'min', 'max', 'mean', 'step_of_min', 'step_of_max', 'steps']];
+                Object.entries(dc.summary).forEach(([kind, elements]) => (elements || []).forEach((e) => {
+                    Object.entries(e.stats || {}).forEach(([k, s]) => {
+                        rows.push([kind, e.name, e.id, k, s.min, s.max, s.mean, s.t_min, s.t_max, e.steps]);
+                    });
+                    Object.entries(e.flags_true_steps || {}).forEach(([k, n]) => {
+                        rows.push([kind, e.name, e.id, `${k} (steps true)`, null, null, null, null, null, `${n} / ${e.steps}`]);
+                    });
+                }));
+                if (rows.length > 1) sheets.push({ name: 'dc_summary', rows });
+            }
+            const mg = this.results.microgrid;
+            if (mg) {
+                const labelled = rows => (rows || []).map(r => ({ ...r, name: r.label || r.name }));
+                perStep('res_mg_store', labelled(mg.ders));
+                perStep('res_mg_pcs', labelled(mg.pcs));
             }
             return sheets;
         }

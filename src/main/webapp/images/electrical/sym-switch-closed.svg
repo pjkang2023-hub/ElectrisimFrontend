@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-38 -22 76 40">
-<line x1="-32" y1="0" x2="-16" y2="0" stroke="#1a1a2e" stroke-width="2"/>
-    <circle cx="-16" cy="0" r="3" fill="none" stroke="#1a1a2e" stroke-width="2"/>
-    <line x1="-13" y1="0" x2="13" y2="0" stroke="#1a1a2e" stroke-width="2"/>
-    <circle cx="16" cy="0" r="3" fill="none" stroke="#1a1a2e" stroke-width="2"/>
-    <line x1="16" y1="0" x2="32" y2="0" stroke="#1a1a2e" stroke-width="2"/>
-    <line x1="-32" y1="0" x2="-38" y2="0" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>
-    <line x1="32" y1="0" x2="38" y2="0" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>
+<g fill="none" stroke="#1a1a2e" stroke-width="3.8" stroke-linecap="butt" stroke-linejoin="round">
+<line x1="-38" y1="0" x2="-14" y2="0"/><circle cx="-14" cy="0" r="1.8" fill="#1a1a2e"/><line x1="-14" y1="0" x2="14" y2="-1"/><line x1="14" y1="-6" x2="14" y2="0"/><line x1="14" y1="0" x2="38" y2="0"/>
+</g>
 </svg>

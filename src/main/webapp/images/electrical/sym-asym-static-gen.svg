@@ -1,10 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 -30 60 64">
-<circle cx="0" cy="0" r="26" fill="none" stroke="#1a1a2e" stroke-width="2"/>
-    <text x="0" y="7" text-anchor="middle" font-family="serif" font-size="18" font-weight="bold" fill="#1a1a2e">G</text>
-    <!-- Asymmetric indicator (arrow) -->
-    <line x1="18" y1="-18" x2="28" y2="-18" stroke="#c0392b" stroke-width="1.5"/>
-    <polygon points="28,-18 24,-22 24,-14" fill="#c0392b"/>
-    <!-- Pin stub at top center -->
-    <line x1="0" y1="-26" x2="0" y2="-34" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>
+<g fill="none" stroke="#1a1a2e" stroke-width="3.28" stroke-linecap="butt" stroke-linejoin="round">
+<line x1="0" y1="-24" x2="0" y2="-34"/><circle cx="0" cy="0" r="24" stroke-dasharray="8.21 4.92"/><line x1="-14" y1="14" x2="14" y2="-14" stroke-width="2.46"/><line x1="-13.5" y1="-9" x2="-2.5" y2="-9" stroke-width="2.46"/><line x1="-13.5" y1="-5.5" x2="-2.5" y2="-5.5" stroke-width="2.46" stroke-dasharray="3.61 1.81"/><path d="M2.5 8 c1.8333333333333333 -3.6666666666666665 3.6666666666666665 -3.6666666666666665 5.5 0 s3.6666666666666665 3.6666666666666665 5.5 0" stroke-width="2.46"/>
+</g>
 </svg>

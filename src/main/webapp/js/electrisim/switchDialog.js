@@ -118,7 +118,19 @@ export const defaultSwitchData = {
     z3_x_ohm: 3.0,
     t_z1: 0.0,
     t_z2: 0.3,
-    t_z3: 0.6
+    t_z3: 0.6,
+    U_pu: 0.5,
+    t_u: 0.5,
+    bf_time_s: 0.0,
+    arc_t_s: 0.0,
+    arc_i_a: 0.0,
+    arc_block_pcs: 'false',
+    bdiff_i_a: 0.0,
+    bdiff_slope: 0.3,
+    bdiff_t_s: 0.05,
+    intertrip_bus: 'false',
+    alarm_ie_a: 0.0,
+    alarm_t_s: 10.0
 };
 
 export class SwitchDialog extends Dialog {
@@ -287,7 +299,8 @@ export class SwitchDialog extends Dialog {
                     { value: 'earth_fault', label: 'Earth-fault OCR (50N/51N)' },
                     { value: 'directional', label: 'Directional OCR (67)' },
                     { value: 'differential', label: 'Differential (87)' },
-                    { value: 'distance', label: 'Distance (21)' }
+                    { value: 'distance', label: 'Distance (21)' },
+                    { value: 'undervoltage', label: 'Undervoltage (27)' }
                 ]
             },
             // ---- OCR fields (visible when protection_type == 'ocr') ----
@@ -319,7 +332,7 @@ export class SwitchDialog extends Dialog {
             { id: 't_g', label: 'Primary trip time', symbol: 't_g', unit: 's', description: 'Primary backup trip time t> (DTOC / IDTOC).', type: 'number', value: String(this.data.t_g), step: '0.01', min: '0', showWhen: { protection_type: ['ocr'] } },
             { id: 't_diff', label: 'Grading margin', symbol: 't_diff', unit: 's', description: 'Time grading delay difference used for the miscoordination check.', type: 'number', value: String(this.data.t_diff), step: '0.01', min: '0', showWhen: { protection_type: ['ocr'] } },
             {
-                id: 'pickup_mode', label: 'Pickup current mode', description: 'Auto: pandapower derives pickup from line ratings. Manual: enter explicit pickup currents.',
+                id: 'pickup_mode', label: 'Pickup current mode', description: 'Auto: I> = the protected line or transformer rating x overload x CT factor; I>> = the current for a fault 95 % along the line, or 120 % of the transformer through-fault (none on a transformer load side); t> one grading step per relay nearer the grid. Manual: enter explicit pickup currents.',
                 type: 'select', value: this.data.pickup_mode, showWhen: { protection_type: ['ocr'] },
                 options: [
                     { value: 'auto', label: 'Auto (from line ratings)' },
@@ -329,7 +342,7 @@ export class SwitchDialog extends Dialog {
             { id: 'I_s_a', label: 'Pickup current I_s', symbol: 'I_s', unit: 'A', description: 'Manual IDMT / IDTOC pickup current.', type: 'number', value: String(this.data.I_s_a), step: '1', min: '0', showWhen: { protection_type: ['ocr'], pickup_mode: ['manual'] } },
             { id: 'I_g_a', label: 'Pickup current I>', symbol: 'I_g', unit: 'A', description: 'Manual DTOC / IDTOC primary pickup current.', type: 'number', value: String(this.data.I_g_a), step: '1', min: '0', showWhen: { protection_type: ['ocr'], pickup_mode: ['manual'] } },
             { id: 'I_gg_a', label: 'Pickup current I>>', symbol: 'I_gg', unit: 'A', description: 'Manual DTOC / IDTOC instantaneous pickup current.', type: 'number', value: String(this.data.I_gg_a), step: '1', min: '0', showWhen: { protection_type: ['ocr'], pickup_mode: ['manual'] } },
-            { id: 'overload_factor', label: 'Overload factor', description: 'Allowable line overload used to derive auto pickup currents.', type: 'number', value: String(this.data.overload_factor), step: '0.05', min: '1', showWhen: { protection_type: ['ocr'] } },
+            { id: 'overload_factor', label: 'Overload factor', description: 'Allowable overload of the protected line or transformer, used to derive auto pickup currents.', type: 'number', value: String(this.data.overload_factor), step: '0.05', min: '1', showWhen: { protection_type: ['ocr'] } },
             { id: 'ct_current_factor', label: 'CT current factor', description: 'CT multiplication factor for auto pickup currents.', type: 'number', value: String(this.data.ct_current_factor), step: '0.05', min: '1', showWhen: { protection_type: ['ocr'] } },
             { id: 'safety_factor', label: 'Safety factor', description: 'Safety limit applied to the instantaneous pickup current.', type: 'number', value: String(this.data.safety_factor), step: '0.05', min: '1', showWhen: { protection_type: ['ocr'] } },
 
@@ -379,7 +392,24 @@ export class SwitchDialog extends Dialog {
             { id: 't_z2', label: 'Zone 2 delay', symbol: 't2', unit: 's', type: 'number', value: String(this.data.t_z2), step: '0.01', min: '0', showWhen: { protection_type: ['distance'] } },
             { id: 'z3_r_ohm', label: 'Zone 3 resistance', symbol: 'R3', unit: 'Ω', type: 'number', value: String(this.data.z3_r_ohm), step: '0.01', min: '0', showWhen: { protection_type: ['distance'] } },
             { id: 'z3_x_ohm', label: 'Zone 3 reactance', symbol: 'X3', unit: 'Ω', type: 'number', value: String(this.data.z3_x_ohm), step: '0.01', min: '0', showWhen: { protection_type: ['distance'] } },
-            { id: 't_z3', label: 'Zone 3 delay', symbol: 't3', unit: 's', type: 'number', value: String(this.data.t_z3), step: '0.01', min: '0', showWhen: { protection_type: ['distance'] } }
+            { id: 't_z3', label: 'Zone 3 delay', symbol: 't3', unit: 's', type: 'number', value: String(this.data.t_z3), step: '0.01', min: '0', showWhen: { protection_type: ['distance'] } },
+            // ---- Undervoltage (27): an inverter's own undervoltage trip, or a relay on its breaker ----
+            { id: 'U_pu', label: 'Pickup voltage', symbol: 'U<', unit: 'pu', description: 'Trips when the voltage at its switch\'s bus, on its own side, falls below this in a three-phase fault (pandapower gives no branch voltages for an unbalanced one).', type: 'number', value: String(this.data.U_pu), step: '0.05', min: '0', showWhen: { protection_type: ['undervoltage'] } },
+            { id: 't_u', label: 'Delay', symbol: 't_u', unit: 's', type: 'number', value: String(this.data.t_u), step: '0.05', min: '0', showWhen: { protection_type: ['undervoltage'] } },
+            // ---- Breaker failure (50BF): the breaker's own, whatever relay trips it ----
+            { id: 'bf_time_s', label: 'Breaker failure delay (0: none)', symbol: 't_BF', unit: 's', description: 'If this breaker fails to open, every other breaker at its bus trips this long after its relay did. The study reports what clears each fault with each primary breaker failed.', type: 'number', value: String(this.data.bf_time_s), step: '0.01', min: '0', showWhen: { protection_type: ['ocr', 'fuse', 'earth_fault', 'directional', 'differential', 'distance', 'undervoltage'] } },
+            // ---- Arc-flash detection (50ARC): light in the switchboard and current through the breaker ----
+            { id: 'arc_t_s', label: 'Arc-flash detection trip time (0: none)', symbol: 't_arc', unit: 's', description: "An arc in this switch's switchboard (a fault on its bus) lights its sensors; with the current through it at the pickup below it trips this fast, whatever the relay above does. The arc flash study's clearing by the relays counts it.", type: 'number', value: String(this.data.arc_t_s), step: '0.001', min: '0', showWhen: { protection_type: ['ocr', 'fuse', 'earth_fault', 'directional', 'differential', 'distance', 'undervoltage'] } },
+            { id: 'arc_i_a', label: 'Arc-flash detection current check (0: light alone)', symbol: 'I_arc', unit: 'A', type: 'number', value: String(this.data.arc_i_a), step: '1', min: '0', showWhen: { protection_type: ['ocr', 'fuse', 'earth_fault', 'directional', 'differential', 'distance', 'undervoltage'] } },
+            { id: 'arc_block_pcs', label: 'Arc-flash detection also blocks the grid-forming inverters on its bus', type: 'select', value: String(this.data.arc_block_pcs), showWhen: { protection_type: ['ocr', 'fuse', 'earth_fault', 'directional', 'differential', 'distance', 'undervoltage'] }, options: [{ value: 'false', label: 'No' }, { value: 'true', label: 'Yes' }] },
+            // ---- Bus differential (87B): the breakers at a switchboard with it are its zone's CTs ----
+            { id: 'bdiff_i_a', label: 'Bus differential pickup (0: not in a bus zone)', symbol: 'I_87B', unit: 'A', description: "This breaker is a CT of its bus's differential zone: the currents of all the breakers at the bus with it set are summed, and over the pickup plus slope x half their magnitudes' sum they all trip.", type: 'number', value: String(this.data.bdiff_i_a), step: '1', min: '0', showWhen: { protection_type: ['ocr', 'fuse', 'earth_fault', 'directional', 'differential', 'distance', 'undervoltage'] } },
+            { id: 'bdiff_slope', label: 'Bus differential slope', symbol: 'slope_87B', type: 'number', value: String(this.data.bdiff_slope), step: '0.01', min: '0', showWhen: { protection_type: ['ocr', 'fuse', 'earth_fault', 'directional', 'differential', 'distance', 'undervoltage'] } },
+            { id: 'bdiff_t_s', label: 'Bus differential trip time', symbol: 't_87B', unit: 's', type: 'number', value: String(this.data.bdiff_t_s), step: '0.01', min: '0', showWhen: { protection_type: ['ocr', 'fuse', 'earth_fault', 'directional', 'differential', 'distance', 'undervoltage'] } },
+            { id: 'intertrip_bus', label: 'Intertrip: when this relay trips, so does every other breaker at its bus', type: 'select', value: String(this.data.intertrip_bus), showWhen: { protection_type: ['ocr', 'fuse', 'earth_fault', 'directional', 'differential', 'distance', 'undervoltage'] }, options: [{ value: 'false', label: 'No' }, { value: 'true', label: 'Yes' }] },
+            // ---- Earth-fault alarm stage: a sensitive 51N's alarm, which trips nothing ----
+            { id: 'alarm_ie_a', label: 'Earth-fault alarm pickup (0: none)', symbol: 'I_e,alarm', unit: 'A', description: "Its residual current - a grounding transformer's neutral current - over this for the delay below raises an alarm and trips nothing: an earth fault under every relay's pickup, flagged.", type: 'number', value: String(this.data.alarm_ie_a), step: '1', min: '0', showWhen: { protection_type: ['ocr', 'fuse', 'earth_fault', 'directional', 'differential', 'distance', 'undervoltage'] } },
+            { id: 'alarm_t_s', label: 'Earth-fault alarm delay', symbol: 't_e,alarm', unit: 's', type: 'number', value: String(this.data.alarm_t_s), step: '0.5', min: '0', showWhen: { protection_type: ['ocr', 'fuse', 'earth_fault', 'directional', 'differential', 'distance', 'undervoltage'] } }
         ];
     }
     

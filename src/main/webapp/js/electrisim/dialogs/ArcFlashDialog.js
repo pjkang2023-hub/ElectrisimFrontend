@@ -1,6 +1,5 @@
 // ArcFlashDialog.js - Dialog for IEEE 1584-2018 Arc Flash parameters
 import { Dialog } from '../Dialog.js';
-import { ensureSubscriptionFunctions } from '../ensureSubscriptionFunctions.js';
 
 export class ArcFlashDialog extends Dialog {
     constructor(editorUi) {
@@ -23,6 +22,15 @@ export class ArcFlashDialog extends Dialog {
                     { value: 'HCB', label: 'HCB – Horizontal in box' },
                     { value: 'VOA', label: 'VOA – Vertical open air' },
                     { value: 'HOA', label: 'HOA – Horizontal open air' }
+                ]
+            },
+            {
+                id: 'equipment_mode',
+                label: 'Gap, enclosure and working distance',
+                type: 'radio',
+                options: [
+                    { value: 'by_voltage', label: 'Typical for each bus voltage (IEEE 1584-2018 Table 8)', default: true },
+                    { value: 'uniform', label: 'The values below for every bus' }
                 ]
             },
             {
@@ -66,6 +74,25 @@ export class ArcFlashDialog extends Dialog {
                 step: '1'
             },
             {
+                // The relays: each bus's arc cleared by the switches' Protection tabs, at its full and
+                // reduced arcing currents, plus the breaker's opening (at most IEEE 1584's 2 s).
+                id: 'clearing_time_mode',
+                label: 'Clearing time',
+                type: 'radio',
+                options: [
+                    { value: 'fixed', label: 'The times below at every bus', default: true },
+                    { value: 'relays', label: "By the switches' relays at each bus's arcing currents (at most 2 s)" }
+                ]
+            },
+            {
+                id: 'breaker_opening_s',
+                label: 'Breaker opening time after its relay trips (s) - clearing by the relays',
+                type: 'number',
+                value: '0.05',
+                min: '0',
+                step: '0.001'
+            },
+            {
                 id: 'clearing_time_s',
                 label: 'Clearing Time at Iarc (s)',
                 type: 'number',
@@ -80,6 +107,17 @@ export class ArcFlashDialog extends Dialog {
                 value: '0.2',
                 min: '0.001',
                 step: '0.001'
+            },
+            {
+                // As in the short-circuit study, so its bolted fault currents
+                // are the same: c max 1.05 at 6 %, 1.10 at 10 %.
+                id: 'lv_tol_percent',
+                label: 'Voltage tolerance in low voltage grids (sets c max for the bolted fault current)',
+                type: 'radio',
+                options: [
+                    { value: '6', label: '6%', default: true },
+                    { value: '10', label: '10%' }
+                ]
             }
         ];
     }
@@ -88,64 +126,30 @@ export class ArcFlashDialog extends Dialog {
         return '<strong>Configure IEEE 1584-2018 arc flash parameters</strong><br>' +
             'A 3-phase max short-circuit study is run first, then incident energy, arc-flash boundary, ' +
             'and PPE category are calculated for each bus. Buses above 15&nbsp;kV use the Ralph Lee method. ' +
-            'Typical working distance: LV 455&nbsp;mm, MV 610&nbsp;mm.';
+            'Typical for each bus voltage: LV switchgear 32&nbsp;mm gap at 610&nbsp;mm, 5&nbsp;kV switchgear ' +
+            '104&nbsp;mm at 910&nbsp;mm, 15&nbsp;kV switchgear 152&nbsp;mm at 910&nbsp;mm, above 15&nbsp;kV 910&nbsp;mm.';
+    }
+
+    /** Values keyed by parameter id; mapping the array by position broke whenever a field was added. */
+    getFormValues() {
+        const values = super.getFormValues();
+        const ids = this.parameters.filter(p => p.type !== 'section').map(p => p.id);
+        return Object.fromEntries(ids.map((id, i) => [id, values[i]]));
     }
 
     show(callback) {
         super.show(async (values) => {
-            try {
-                const hasSubscription = await this.checkSubscriptionStatus();
-                if (!hasSubscription) {
-                    if (window.showSubscriptionModal) {
-                        window.showSubscriptionModal();
-                    } else {
-                        alert('A subscription is required to use the Arc Flash analysis feature.');
-                    }
-                    return;
-                }
+            // Prefer named object if Dialog returns one; otherwise map array by parameter order
+            let params;
+            if (values && typeof values === 'object' && !Array.isArray(values) && ('electrode_config' in values || 'working_distance_mm' in values)) {
+                params = values;
+            } else {
+                params = values || {};
+            }
 
-                // Prefer named object if Dialog returns one; otherwise map array by parameter order
-                let params;
-                if (values && typeof values === 'object' && !Array.isArray(values) && ('electrode_config' in values || 'working_distance_mm' in values)) {
-                    params = values;
-                } else if (Array.isArray(values)) {
-                    params = {
-                        electrode_config: values[0],
-                        working_distance_mm: values[1],
-                        conductor_gap_mm: values[2],
-                        enclosure_height_mm: values[3],
-                        enclosure_width_mm: values[4],
-                        enclosure_depth_mm: values[5],
-                        clearing_time_s: values[6],
-                        clearing_time_min_s: values[7]
-                    };
-                } else {
-                    params = values || {};
-                }
-
-                if (callback) {
-                    callback(params);
-                }
-            } catch (error) {
-                console.error('ArcFlashDialog: Error checking subscription status:', error);
-                alert('Unable to verify subscription status. Please try again.');
+            if (callback) {
+                callback(params);
             }
         });
-    }
-
-    async checkSubscriptionStatus() {
-        try {
-            await ensureSubscriptionFunctions();
-            if (window.checkSubscriptionStatus) {
-                return await window.checkSubscriptionStatus();
-            }
-            if (window.SubscriptionManager && window.SubscriptionManager.checkSubscriptionStatus) {
-                return await window.SubscriptionManager.checkSubscriptionStatus();
-            }
-            return false;
-        } catch (error) {
-            console.error('ArcFlashDialog: Error in checkSubscriptionStatus:', error);
-            return false;
-        }
     }
 }

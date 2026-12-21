@@ -8,6 +8,7 @@ import {
     WIND_POWER_CURVE_DEFAULT_RATED_MW,
     computeWindTurbinePMw
 } from './windTurbineDialog.js';
+import { DER_TYPES, derDefaults } from './utils/derParameters.js';
 import {
     defaultQCap2dState,
     serializeQCap2d,
@@ -20,7 +21,33 @@ function defaultScaling(value) {
     return String(value);
 }
 
+/**
+ * Options with the values an import has no data for left out, so each field
+ * falls back to its default. Imports build options from pandapower rows with
+ * template strings, so an empty cell arrives as the text "null" - which is
+ * truthy, beat every `options.x || default`, and reached the engines as
+ * "null": OpenDSS stopped on float('null') for a transformer's tap position.
+ */
+function importedOptions(options) {
+    const out = {};
+    Object.keys(options || {}).forEach((key) => {
+        const v = options[key];
+        if (v == null) return;
+        if (typeof v === "string" && (v === "null" || v === "undefined" || v === "NaN")) return;
+        out[key] = v;
+    });
+    return out;
+}
+
+/** An imported element's name, or the type's default when the import has none
+ *  (imports pass template strings, so a missing name arrives as "null"). */
+function nameOr(value, fallback) {
+    const s = value == null ? "" : String(value).trim();
+    return (s === "" || s === "null" || s === "undefined") ? fallback : s;
+}
+
 export function configureExternalGridAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     
     // Create XML document
     var g = mxUtils.createXmlDocument().createElement("object");
@@ -30,17 +57,21 @@ export function configureExternalGridAttributes(grafka, vertex, options = {}) {
     g.setAttribute("vm_pu", options.vm_pu || "1");
     g.setAttribute("va_degree", options.va_degree || "0");
     //g.setAttribute("in_service", true);
+    // Imported out of service, it stays out: without the attribute its payload said in service.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
 
     //Short-circuit 
     g.setAttribute("Short_circuit_parameters", "");
-    g.setAttribute("s_sc_max_mva", options.s_sc_max_mva != null ? String(options.s_sc_max_mva) : "1000000.0");    
-    g.setAttribute("s_sc_min_mva", options.s_sc_min_mva != null ? String(options.s_sc_min_mva) : "0");
-    g.setAttribute("rx_max", options.rx_max != null ? String(options.rx_max) : "0");
-    g.setAttribute("rx_min", options.rx_min != null ? String(options.rx_min) : "0");
-    g.setAttribute("r0x0_max", options.r0x0_max != null ? String(options.r0x0_max) : "0");
-    g.setAttribute("x0x_max", options.x0x_max != null ? String(options.x0x_max) : "0");
-    g.setAttribute("r0x0_min", options.r0x0_min != null ? String(options.r0x0_min) : (options.r0x0_max != null ? String(options.r0x0_max) : "0"));
-    g.setAttribute("x0x_min", options.x0x_min != null ? String(options.x0x_min) : (options.x0x_max != null ? String(options.x0x_max) : "0"));
+    g.setAttribute("s_sc_max_mva", options.s_sc_max_mva != null ? String(options.s_sc_max_mva) : "5000");    
+    g.setAttribute("s_sc_min_mva", options.s_sc_min_mva != null ? String(options.s_sc_min_mva) : "3000");
+    g.setAttribute("rx_max", options.rx_max != null ? String(options.rx_max) : "0.1");
+    g.setAttribute("rx_min", options.rx_min != null ? String(options.rx_min) : "0.1");
+    g.setAttribute("r0x0_max", options.r0x0_max != null ? String(options.r0x0_max) : "0.1");
+    g.setAttribute("x0x_max", options.x0x_max != null ? String(options.x0x_max) : "1.0");
+    g.setAttribute("r0x0_min", options.r0x0_min != null ? String(options.r0x0_min) : (options.r0x0_max != null ? String(options.r0x0_max) : "0.1"));
+    g.setAttribute("x0x_min", options.x0x_min != null ? String(options.x0x_min) : (options.x0x_max != null ? String(options.x0x_max) : "1.0"));
 
     // Harmonic analysis parameters (OpenDSS Vsource)
     g.setAttribute("Harmonic_parameters", "");
@@ -72,10 +103,11 @@ export function configureExternalGridAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureGeneratorAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
 
     // Create XML document
     var g = mxUtils.createXmlDocument().createElement("object");
-    g.setAttribute("name", "Generator");                
+    g.setAttribute("name", nameOr(options.name, "Generator"));
     g.setAttribute("Load_flow_parameters", "");
     g.setAttribute("p_mw", options.p_mw || "0");
     g.setAttribute("vm_pu", options.vm_pu || "1");
@@ -83,6 +115,11 @@ export function configureGeneratorAttributes(grafka, vertex, options = {}) {
     g.setAttribute("scaling", defaultScaling(options.scaling));
     g.setAttribute("slack", (options.slack === true || options.slack === 'true') ? "true" : "false");
     // g.setAttribute("in_service", true);                
+    // A machine imported out of service - a back-up genset, normally off - stays
+    // out: without the attribute its payload said in service and it ran.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
 
     //short-circuit
     g.setAttribute("Short_circuit_parameters", "");
@@ -111,7 +148,8 @@ export function configureGeneratorAttributes(grafka, vertex, options = {}) {
     // Harmonic analysis parameters (OpenDSS)
     // Reference: https://opendss.epri.com/Properties9.html
     g.setAttribute("Harmonic_parameters", "");
-    g.setAttribute("spectrum", options.spectrum || "defaultgen");
+    // A synchronous machine injects no harmonics (defaultgen gave it a spectrum).
+    g.setAttribute("spectrum", options.spectrum || "none");
     g.setAttribute("spectrum_csv", options.spectrum_csv || "");
     g.setAttribute("Xdpp", options.Xdpp || "0.20");
     g.setAttribute("XRdp", options.XRdp || "20");
@@ -148,6 +186,35 @@ export function configureGeneratorAttributes(grafka, vertex, options = {}) {
     g.setAttribute("dyn_pss_model", options.dyn_pss_model || "NONE");
     g.setAttribute("dyn_pss_A1", options.dyn_pss_A1 != null ? String(options.dyn_pss_A1) : "");
     g.setAttribute("dyn_pss_A2", options.dyn_pss_A2 != null ? String(options.dyn_pss_A2) : "");
+    g.setAttribute("dyn_S10", options.dyn_S10 != null ? String(options.dyn_S10) : "");
+    g.setAttribute("dyn_S12", options.dyn_S12 != null ? String(options.dyn_S12) : "");
+    g.setAttribute("dyn_neutral_ohm", options.dyn_neutral_ohm != null ? String(options.dyn_neutral_ohm) : "");
+    g.setAttribute("dyn_x0", options.dyn_x0 != null ? String(options.dyn_x0) : "");
+    g.setAttribute("dyn_shaft_H", options.dyn_shaft_H != null ? String(options.dyn_shaft_H) : "");
+    g.setAttribute("dyn_shaft_K", options.dyn_shaft_K != null ? String(options.dyn_shaft_K) : "");
+    g.setAttribute("dyn_shaft_F", options.dyn_shaft_F != null ? String(options.dyn_shaft_F) : "");
+    g.setAttribute("dyn_shaft_D", options.dyn_shaft_D != null ? String(options.dyn_shaft_D) : "");
+    g.setAttribute("dyn_shaft_gen", options.dyn_shaft_gen != null ? String(options.dyn_shaft_gen) : "");
+    g.setAttribute("dyn_oel_ifd_pu", options.dyn_oel_ifd_pu != null ? String(options.dyn_oel_ifd_pu) : "");
+    g.setAttribute("dyn_oel_k_s", options.dyn_oel_k_s != null ? String(options.dyn_oel_k_s) : "");
+    g.setAttribute("dyn_uel_q0_pu", options.dyn_uel_q0_pu != null ? String(options.dyn_uel_q0_pu) : "");
+    g.setAttribute("dyn_uel_q1_pu", options.dyn_uel_q1_pu != null ? String(options.dyn_uel_q1_pu) : "");
+    g.setAttribute("dyn_pss_MODE", options.dyn_pss_MODE != null ? String(options.dyn_pss_MODE) : "1");
+    g.setAttribute("dyn_pss_A3", options.dyn_pss_A3 != null ? String(options.dyn_pss_A3) : "");
+    g.setAttribute("dyn_pss_A4", options.dyn_pss_A4 != null ? String(options.dyn_pss_A4) : "");
+    g.setAttribute("dyn_pss_A5", options.dyn_pss_A5 != null ? String(options.dyn_pss_A5) : "");
+    g.setAttribute("dyn_pss_A6", options.dyn_pss_A6 != null ? String(options.dyn_pss_A6) : "");
+    g.setAttribute("dyn_pss_T1", options.dyn_pss_T1 != null ? String(options.dyn_pss_T1) : "");
+    g.setAttribute("dyn_pss_T2", options.dyn_pss_T2 != null ? String(options.dyn_pss_T2) : "");
+    g.setAttribute("dyn_pss_T3", options.dyn_pss_T3 != null ? String(options.dyn_pss_T3) : "");
+    g.setAttribute("dyn_pss_T4", options.dyn_pss_T4 != null ? String(options.dyn_pss_T4) : "");
+    g.setAttribute("dyn_pss_T5", options.dyn_pss_T5 != null ? String(options.dyn_pss_T5) : "");
+    g.setAttribute("dyn_pss_T6", options.dyn_pss_T6 != null ? String(options.dyn_pss_T6) : "");
+    g.setAttribute("dyn_pss_KS", options.dyn_pss_KS != null ? String(options.dyn_pss_KS) : "");
+    g.setAttribute("dyn_pss_LSMAX", options.dyn_pss_LSMAX != null ? String(options.dyn_pss_LSMAX) : "");
+    g.setAttribute("dyn_pss_LSMIN", options.dyn_pss_LSMIN != null ? String(options.dyn_pss_LSMIN) : "");
+    g.setAttribute("dyn_pss_VCU", options.dyn_pss_VCU != null ? String(options.dyn_pss_VCU) : "");
+    g.setAttribute("dyn_pss_VCL", options.dyn_pss_VCL != null ? String(options.dyn_pss_VCL) : "");
 
     // Economic parameters
     g.setAttribute("Economic_parameters", "");
@@ -163,10 +230,11 @@ export function configureGeneratorAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureStaticGeneratorAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
 
 
     var g = mxUtils.createXmlDocument().createElement("object");
-    g.setAttribute("name", "Static Generator");
+    g.setAttribute("name", nameOr(options.name, "Static Generator"));
     g.setAttribute("Load_flow_parameters", "");
     g.setAttribute("p_mw", options.p_mw || "0");
     g.setAttribute("q_mvar", options.q_mvar ||  "0");
@@ -174,12 +242,18 @@ export function configureStaticGeneratorAttributes(grafka, vertex, options = {})
     g.setAttribute("scaling", defaultScaling(options.scaling));
     g.setAttribute("type",  options.type || "Wye");
     //g.setAttribute("in_service", true);
+    // Imported out of service, it stays out: without the attribute its payload said in service.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
 
     //short-circuit
     g.setAttribute("Short_circuit_parameters", "");
     g.setAttribute("k", options.k ||  "0");
     g.setAttribute("rx", options.rx ||  "0");
-    g.setAttribute("generator_type", options.generator_type ||  "async");
+    // pandapower's own default: an "async" machine needs its locked-rotor current (lrc_pu), and with the 0
+    // below its short-circuit impedance is NaN and the whole calculation fails
+    g.setAttribute("generator_type", options.generator_type ||  "current_source");
     g.setAttribute("lrc_pu", options.lrc_pu ||  "0.0");
     g.setAttribute("max_ik_ka", options.max_ik_ka ||  "0.0");
     g.setAttribute("kappa", options.kappa ||  "0.0");
@@ -234,6 +308,7 @@ export function configureStaticGeneratorAttributes(grafka, vertex, options = {})
 }
 
 export function configureWindTurbineAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     const windSpeed = options.wind_speed_ms != null ? String(options.wind_speed_ms) : String(DEFAULT_WIND_SPEED_MS);
     const curveJson = options.wind_power_curve_json || defaultWindPowerCurveJson;
     const approx = options.wind_curve_approx || 'linear';
@@ -317,6 +392,7 @@ export function configureWindTurbineAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureAsymmetricStaticGeneratorAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", "Asymmetric Static Generator");
@@ -331,6 +407,10 @@ export function configureAsymmetricStaticGeneratorAttributes(grafka, vertex, opt
     g.setAttribute("scaling", defaultScaling(options.scaling));
     g.setAttribute("type", options.type || "Wye");
     // g.setAttribute("in_service", true); //in_service nie działa
+    // Imported out of service, it stays out: without the attribute its payload said in service.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
 
     // Economic parameters
     g.setAttribute("Economic_parameters", "");
@@ -344,6 +424,7 @@ export function configureAsymmetricStaticGeneratorAttributes(grafka, vertex, opt
 }
 
 export function configureBusAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     // Create XML document
     var g = mxUtils.createXmlDocument().createElement("object");
 
@@ -379,6 +460,7 @@ export function configureBusAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureTransformerAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
 
     var g = mxUtils.createXmlDocument().createElement("object");
 
@@ -408,6 +490,10 @@ export function configureTransformerAttributes(grafka, vertex, options = {}) {
 
     //Optional
     //g.setAttribute("in_service", true); //in_service nie działa
+    // Imported out of service, it stays out: without the attribute its payload said in service.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
     g.setAttribute("Optional_parameters", "");
     g.setAttribute("parallel", options.parallel || "1");
     g.setAttribute("shift_degree", options.shift_degree || "0");
@@ -451,6 +537,7 @@ export function configureTransformerAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureThreeWindingTransformerAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", "Three winding transformer");
 
@@ -495,18 +582,29 @@ export function configureThreeWindingTransformerAttributes(grafka, vertex, optio
 
 
     //OPTIONAL
+    // Keep a value an import supplies; otherwise the defaults a hand-placed
+    // transformer has always had. Imports pass template strings, so an absent
+    // pandapower value arrives as "null", "undefined" or "NaN".
+    const given = (v, d) => {
+        const s = v == null ? '' : String(v);
+        return (s === '' || s === 'null' || s === 'undefined' || s === 'NaN') ? d : s;
+    };
     g.setAttribute("Optional_parameters", "");
-    g.setAttribute("shift_mv_degree", "0");
-    g.setAttribute("shift_lv_degree", "0");
-    g.setAttribute("tap_step_percent", "0");
-    g.setAttribute("tap_side", "hv");
-    g.setAttribute("tap_neutral", "0");
-    g.setAttribute("tap_min", "0");
-    g.setAttribute("tap_max", "0");
-    g.setAttribute("tap_pos", "0");
-    g.setAttribute("tap_at_star_point", true);
+    g.setAttribute("shift_mv_degree", given(options.shift_mv_degree, "0"));
+    g.setAttribute("shift_lv_degree", given(options.shift_lv_degree, "0"));
+    g.setAttribute("tap_step_percent", given(options.tap_step_percent, "0"));
+    g.setAttribute("tap_side", given(options.tap_side, "hv"));
+    g.setAttribute("tap_neutral", given(options.tap_neutral, "0"));
+    g.setAttribute("tap_min", given(options.tap_min, "0"));
+    g.setAttribute("tap_max", given(options.tap_max, "0"));
+    g.setAttribute("tap_pos", given(options.tap_pos, "0"));
+    g.setAttribute("tap_at_star_point", given(options.tap_at_star_point, "true"));
     g.setAttribute("tap_changer_type", "Ratio"); // pandapower 3.0+: "Ratio", "Symmetrical", or "Ideal"
     // g.setAttribute("in_service", true); //in_service nie działa
+    // Imported out of service, it stays out: without the attribute its payload said in service.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
 
     // Economic parameters
     g.setAttribute("Economic_parameters", "");
@@ -522,9 +620,10 @@ export function configureThreeWindingTransformerAttributes(grafka, vertex, optio
 }
 
 export function configureShuntReactorAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
   
     var g = mxUtils.createXmlDocument().createElement("object");
-    g.setAttribute("name", "Shunt Reactor");
+    g.setAttribute("name", nameOr(options.name, "Shunt Reactor"));
 
     //INPUT
     g.setAttribute("Load_flow_parameters", "");
@@ -545,6 +644,10 @@ export function configureShuntReactorAttributes(grafka, vertex, options = {}) {
     g.setAttribute("line_flow_p_use_abs", options.line_flow_p_use_abs != null ? String(options.line_flow_p_use_abs) : "true");
     g.setAttribute("line_flow_p_reference", options.line_flow_p_reference || "p_from_mw");
     // g.setAttribute("in_service", "True"); //in_service nie działa
+    // Imported out of service, it stays out: without the attribute its payload said in service.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
 
     // Economic parameters
     g.setAttribute("Economic_parameters", "");
@@ -555,22 +658,31 @@ export function configureShuntReactorAttributes(grafka, vertex, options = {}) {
     // grafka.insertVertex(umieszczonaCell, null, 'Shunt Reactor', -0.25, 0, 0, 0, null, true);
 }
 
-export function configureCapacitorAttributes(grafka, vertex, options = {}) {            
+export function configureCapacitorAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
 
     var g = mxUtils.createXmlDocument().createElement("object");
-    g.setAttribute("name", "Capacitor");
+    g.setAttribute("name", nameOr(options.name, "Capacitor"));
 
     //INPUT     
     g.setAttribute("Load_flow_parameters", "");
     g.setAttribute("q_mvar", options.q_mvar || "0");
     g.setAttribute("loss_factor", options.loss_factor || "0");
     g.setAttribute("vn_kv", options.vn_kv || "0");
+    // A harmonic filter: its tuning reactor's order (0 = none), its damping and quality.
+    g.setAttribute("filter_order", options.filter_order || "0");
+    g.setAttribute("filter_type", options.filter_type || "high_pass");
+    g.setAttribute("filter_q", options.filter_q || "0");
 
     //OPTIONAL
     g.setAttribute("Optional_parameters", options.vm_pu || "");
     g.setAttribute("step", options.step || "1");
     g.setAttribute("max_step", options.max_step || "1");
     // g.setAttribute("in_service", "True"); //in_service nie działa
+    // Imported out of service, it stays out: without the attribute its payload said in service.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
 
     // Economic parameters
     g.setAttribute("Economic_parameters", "");
@@ -582,6 +694,7 @@ export function configureCapacitorAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureLoadAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
 
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "Load");
@@ -596,11 +709,17 @@ export function configureLoadAttributes(grafka, vertex, options = {}) {
     g.setAttribute("scaling", defaultScaling(options.scaling));
     g.setAttribute("type", options.type || "Wye");
     //g.setAttribute("in_service", "True"); //in_service nie działa
+    // Imported out of service, it stays out: without the attribute its payload said in service.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
 
     // Harmonic analysis parameters (OpenDSS)
     // Reference: https://opendss.epri.com/HarmonicsLoadModeling.html
     g.setAttribute("Harmonic_parameters", "");
-    g.setAttribute("spectrum", options.spectrum || "defaultload");
+    // No harmonic injection unless chosen: OpenDSS's defaultload is a 6-pulse
+    // rectifier, which made every ordinary load a harmonic source.
+    g.setAttribute("spectrum", options.spectrum || "none");
     g.setAttribute("spectrum_csv", options.spectrum_csv || "");
     g.setAttribute("pctSeriesRL", options.pctSeriesRL ?? "100");
     g.setAttribute("conn", (options.conn || "wye").toLowerCase());
@@ -628,6 +747,9 @@ export function configureLoadAttributes(grafka, vertex, options = {}) {
     g.setAttribute("dc_it_share_percent", String(options.dc_it_share_percent ?? "85"));
     g.setAttribute("dc_ups_hold_s", String(options.dc_ups_hold_s ?? "0"));
     g.setAttribute("dc_ride_through_csv", options.dc_ride_through_csv || "0,0.9\n10,0.9\n20,0.9");
+    // A profile from the diagram's load profile library (none by default).
+    g.setAttribute("load_profile_id", String(options.load_profile_id ?? ""));
+    g.setAttribute("load_profile_q_mode", String(options.load_profile_q_mode ?? "pf"));
 
     grafka.getModel().setValue(vertex, g)
     
@@ -638,6 +760,7 @@ export function configureLoadAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureAsymmetricLoadAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var parametry = grafka.getModel().getValue(vertex);
 
     var g = mxUtils.createXmlDocument().createElement("object");
@@ -657,6 +780,10 @@ export function configureAsymmetricLoadAttributes(grafka, vertex, options = {}) 
     g.setAttribute("scaling", defaultScaling(options.scaling));
     g.setAttribute("type", options.type || "Wye");
     // g.setAttribute("in_service", "True"); //in_service nie działa
+    // Imported out of service, it stays out: without the attribute its payload said in service.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
 
     // Economic parameters
     g.setAttribute("Economic_parameters", "");
@@ -668,6 +795,7 @@ export function configureAsymmetricLoadAttributes(grafka, vertex, options = {}) 
 }
 
 export function configureImpedanceAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
 
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "Impedance");
@@ -688,6 +816,7 @@ export function configureImpedanceAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureWardAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", "Ward");
 
@@ -708,6 +837,7 @@ export function configureWardAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureExtendedWardAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", "Extended Ward");
@@ -736,9 +866,10 @@ export function configureExtendedWardAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureMotorAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
    
     var g = mxUtils.createXmlDocument().createElement("object");
-    g.setAttribute("name", "Motor");
+    g.setAttribute("name", nameOr(options.name, "Motor"));
 
     //g.setAttribute("parameters", true);  //na potrzeby wyboru elementu z biblioteki
 
@@ -768,6 +899,10 @@ export function configureMotorAttributes(grafka, vertex, options = {}) {
     g.setAttribute("loading_percent", options.loading_percent || "0");
     g.setAttribute("scaling", defaultScaling(options.scaling));
     // g.setAttribute("in_service", "True");  //in_service nie działa                
+    // Imported out of service, it stays out: without the attribute its payload said in service.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
 
     // Economic parameters
     g.setAttribute("Economic_parameters", "");
@@ -780,6 +915,7 @@ export function configureMotorAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureStorageAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
 
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "Storage");
@@ -797,6 +933,10 @@ export function configureStorageAttributes(grafka, vertex, options = {}) {
     g.setAttribute("conn", options.conn || "wye");
     g.setAttribute("phases", String(options.phases ?? 3));
     // g.setAttribute("in_service", "True");
+    // Imported out of service, it stays out: without the attribute its payload said in service.
+    if (options.in_service === false || String(options.in_service).toLowerCase() === 'false') {
+        g.setAttribute("in_service", "false");
+    }
 
     // Optimal Power Flow parameters (pandapower OPF)
     g.setAttribute("OPF_parameters", "");
@@ -877,6 +1017,7 @@ export function configureStorageAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureLoad1phAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "Load 1ph");
     g.setAttribute("OpenDSS_parameters", "");
@@ -886,7 +1027,9 @@ export function configureLoad1phAttributes(grafka, vertex, options = {}) {
     g.setAttribute("pf", options.pf ?? "1.0");
     g.setAttribute("phase", String(options.phase ?? 1));
     g.setAttribute("conn", (options.conn || "wye").toLowerCase());
-    g.setAttribute("spectrum", options.spectrum || "defaultload");
+    // No harmonic injection unless chosen: OpenDSS's defaultload is a 6-pulse
+    // rectifier, which made every ordinary load a harmonic source.
+    g.setAttribute("spectrum", options.spectrum || "none");
     g.setAttribute("pctSeriesRL", String(options.pctSeriesRL ?? 100));
     g.setAttribute("in_service", String(options.in_service !== false));
     grafka.getModel().setValue(vertex, g);
@@ -895,6 +1038,7 @@ export function configureLoad1phAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureSource1phAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "Source 1ph");
     g.setAttribute("OpenDSS_parameters", "");
@@ -909,6 +1053,7 @@ export function configureSource1phAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureGenerator1phAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "Generator 1ph");
     g.setAttribute("OpenDSS_parameters", "");
@@ -919,13 +1064,15 @@ export function configureGenerator1phAttributes(grafka, vertex, options = {}) {
     g.setAttribute("model", String(options.model ?? 1));
     g.setAttribute("phase", String(options.phase ?? 1));
     g.setAttribute("conn", (options.conn || "wye").toLowerCase());
-    g.setAttribute("spectrum", options.spectrum || "defaultgen");
+    // A synchronous machine injects no harmonics (defaultgen gave it a spectrum).
+    g.setAttribute("spectrum", options.spectrum || "none");
     g.setAttribute("in_service", String(options.in_service !== false));
     grafka.getModel().setValue(vertex, g);
     grafka.insertVertex(vertex, null, options.name || 'Generator 1ph', 0.5, 1.1, 0, 0, null, true);
 }
 
 export function configureTransformer1phAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "Transformer 1ph");
     g.setAttribute("OpenDSS_parameters", "");
@@ -943,6 +1090,7 @@ export function configureTransformer1phAttributes(grafka, vertex, options = {}) 
 }
 
 export function configureLine1phAttributes(grafka, edge, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "Line 1ph");
     g.setAttribute("OpenDSS_parameters", "");
@@ -957,6 +1105,7 @@ export function configureLine1phAttributes(grafka, edge, options = {}) {
 }
 
 export function configurePVSystemAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "PVSystem");
 
@@ -1007,6 +1156,7 @@ export function configurePVSystemAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureRegControlAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "RegControl");
     g.setAttribute("OpenDSS_parameters", "");
@@ -1023,6 +1173,7 @@ export function configureRegControlAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureCapControlAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "CapControl");
     g.setAttribute("OpenDSS_parameters", "");
@@ -1039,6 +1190,7 @@ export function configureCapControlAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureStorageControllerAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "StorageController");
     g.setAttribute("OpenDSS_parameters", "");
@@ -1052,6 +1204,7 @@ export function configureStorageControllerAttributes(grafka, vertex, options = {
 }
 
 export function configureWindTurbineControllerAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var name = options.name || "WindTurbineController (steady-state)";
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("label", name);
@@ -1069,6 +1222,7 @@ export function configureWindTurbineControllerAttributes(grafka, vertex, options
 }
 
 export function configureWindTurbineDynamicControllerAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var name = options.name || "WindTurbineController (dynamic)";
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("label", name);
@@ -1086,6 +1240,7 @@ export function configureWindTurbineDynamicControllerAttributes(grafka, vertex, 
 }
 
 export function configureParkControllerAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var name = options.name || "ParkController (steady-state)";
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("label", name);
@@ -1134,6 +1289,7 @@ export function configureParkControllerAttributes(grafka, vertex, options = {}) 
 }
 
 export function configureSVCAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
 
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", "SVC");
@@ -1159,6 +1315,7 @@ export function configureSVCAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureTCSCAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
 
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", "TCSC");
@@ -1184,6 +1341,7 @@ export function configureTCSCAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureSSCAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var parametry = grafka.getModel().getValue(vertex);
 
     var g = mxUtils.createXmlDocument().createElement("object");
@@ -1209,12 +1367,21 @@ export function configureSSCAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureDCLineAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var parametry = grafka.getModel().getValue(vertex);
 
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", "DC Line");
     //INPUT
-    g.setAttribute("Load_flow_parameters", "");  
+    g.setAttribute("Load_flow_parameters", "");
+    // Between two DC buses: a DC cable (pandapower line_dc)
+    g.setAttribute("length_km", String(options.length_km ?? "0.1"));
+    g.setAttribute("r_ohm_per_km", String(options.r_ohm_per_km ?? "0.1"));
+    g.setAttribute("max_i_ka", String(options.max_i_ka ?? "1"));
+    // For the EMT study: the cable's inductance and capacitance
+    g.setAttribute("l_mh_per_km", String(options.l_mh_per_km ?? "0.3"));
+    g.setAttribute("c_uf_per_km", String(options.c_uf_per_km ?? "0.2"));
+    // Between two AC buses: an HVDC link (pandapower dcline)
     g.setAttribute("p_mw", options.p_mw || "0");
     g.setAttribute("loss_percent", options.loss_percent || "0");
     g.setAttribute("loss_mw", options.loss_mw || "0");
@@ -1246,6 +1413,7 @@ export function configureDCLineAttributes(grafka, vertex, options = {}) {
 
 
 export function configureLineAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var parametry = grafka.getModel().getValue(vertex);
 
     var g = mxUtils.createXmlDocument().createElement("object");
@@ -1282,10 +1450,17 @@ export function configureLineAttributes(grafka, vertex, options = {}) {
     g.setAttribute("Economic_parameters", "");
     g.setAttribute("cost_per_unit_by_currency", options.cost_per_unit_by_currency || "0");
 
+    // An imported line's own ends, by bus name: which edge of a line drawn as
+    // a symbol is its from end is otherwise only the order the edges were
+    // added in, and a breaker added later turned lines round.
+    if (options.pp_import_from_bus) g.setAttribute("pp_import_from_bus", String(options.pp_import_from_bus));
+    if (options.pp_import_to_bus) g.setAttribute("pp_import_to_bus", String(options.pp_import_to_bus));
+
     grafka.getModel().setValue(vertex, g) 
 }
 
 export function configureDcBusAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     
     g.setAttribute("name", options.name || "DC Bus");
@@ -1301,11 +1476,22 @@ export function configureDcBusAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureLoadDcAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", "Load DC");
     
     g.setAttribute("Load_flow_parameters", "");
     g.setAttribute("p_mw", options.p_mw || "0");
+    // How its power follows the voltage, and its input filter (EMT study)
+    g.setAttribute("load_model", options.load_model || "constant_power");
+    g.setAttribute("share_p_percent", String(options.share_p_percent ?? "100"));
+    g.setAttribute("share_i_percent", String(options.share_i_percent ?? "0"));
+    g.setAttribute("share_r_percent", String(options.share_r_percent ?? "0"));
+    g.setAttribute("v_min_pu", String(options.v_min_pu ?? "0.8"));
+    g.setAttribute("filter_l_mh", String(options.filter_l_mh ?? "0"));
+    g.setAttribute("filter_r_mohm", String(options.filter_r_mohm ?? "0"));
+    g.setAttribute("filter_c_uf", String(options.filter_c_uf ?? "0"));
+    g.setAttribute("load_profile_id", String(options.load_profile_id ?? ""));   // EMT study: a library profile it follows
     
     // Economic parameters
     g.setAttribute("Economic_parameters", "");
@@ -1315,12 +1501,192 @@ export function configureLoadDcAttributes(grafka, vertex, options = {}) {
     grafka.insertVertex(vertex, null, '', 0.5, 0, 0, 0, null, true);
 }
 
+export function configureDcCapacitorAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
+    var g = mxUtils.createXmlDocument().createElement("object");
+    g.setAttribute("name", options.name || "DC Capacitor");
+
+    // A DC-link capacitor: no effect on a load flow; the DC fault and EMT
+    // studies use it, and the load flow reports the energy it holds.
+    g.setAttribute("Load_flow_parameters", "");
+    g.setAttribute("c_mf", String(options.c_mf ?? "10"));
+    g.setAttribute("esr_mohm", String(options.esr_mohm ?? "2"));
+    g.setAttribute("esl_uh", String(options.esl_uh ?? "0.1"));
+    g.setAttribute("in_service", String(options.in_service ?? "true"));
+
+    g.setAttribute("Economic_parameters", "");
+    g.setAttribute("cost_per_unit_by_currency", options.cost_per_unit_by_currency || "{}");
+
+    grafka.getModel().setValue(vertex, g);
+    grafka.insertVertex(vertex, null, '', 0.5, 0, 0, 0, null, true);
+}
+
+export function configureSstAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
+    var g = mxUtils.createXmlDocument().createElement("object");
+    g.setAttribute("name", options.name || "SST");
+
+    // MV AC on its left pin, LV DC on its right, LV AC (optional) at the bottom
+    g.setAttribute("Load_flow_parameters", "");
+    var defaults = {
+        vn_mv_kv: "20", vn_lv_dc_kv: "0.8", vn_lv_ac_kv: "0.4", link_kv: "30", q_mv_mvar: "0",
+        rect_rated_mw: "1", rect_efficiency_percent: "98.5", rect_no_load_kw: "2",
+        dcdc_rated_mw: "1", dcdc_efficiency_percent: "98", dcdc_no_load_kw: "2", vm_lv_dc_pu: "1.0",
+        inverter_mode: "grid_following", inv_rated_mw: "0.5", inv_efficiency_percent: "97.5", inv_no_load_kw: "1",
+        p_ac_mw: "0.1", q_ac_mvar: "0", vm_lv_ac_pu: "1.0", in_service: "true",
+        // For the EMT study
+        emt_model: "average", switching_khz: "5", dcdc_switching_khz: "20", current_limit_pu: "1.2",
+        current_loop_hz: "500", spectrum: "afe",                      // spectrum: the harmonic study's
+        // For the EMT and DC fault studies: its stages' capacitors' ESR and ESL (0: none)
+        rect_dc_link_esr_mohm: "0", rect_dc_link_esl_uh: "0", dcdc_c_in_esr_mohm: "0", dcdc_c_in_esl_uh: "0",
+        dcdc_c_out_esr_mohm: "0", dcdc_c_out_esl_uh: "0", inv_dc_link_esr_mohm: "0", inv_dc_link_esl_uh: "0",
+        // For the EMT study: its fault ride-through (0: none)
+        ride_through_pu: "0",
+        // For the ANDES and EMT studies: easing its LV DC output in an island short of power (0: never)
+        uv_ease_pu: "0", uv_floor_pu: "0.5", uv_restore_s: "5", ease_f_start_hz: "0", ease_f_end_hz: "0"
+    };
+    Object.keys(defaults).forEach(function (k) { g.setAttribute(k, String(options[k] ?? defaults[k])); });
+
+    g.setAttribute("Economic_parameters", "");
+    g.setAttribute("cost_per_unit_by_currency", options.cost_per_unit_by_currency || "{}");
+
+    grafka.getModel().setValue(vertex, g);
+}
+
+export function configureDcDcConverterAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
+    var g = mxUtils.createXmlDocument().createElement("object");
+    g.setAttribute("name", options.name || "DC/DC Converter");
+
+    // Input on its left pin, output on its right
+    g.setAttribute("Load_flow_parameters", "");
+    g.setAttribute("control_mode", options.control_mode || "voltage");
+    g.setAttribute("vm_out_pu", String(options.vm_out_pu ?? "1.0"));
+    g.setAttribute("p_set_mw", String(options.p_set_mw ?? "0.1"));
+    g.setAttribute("rated_mw", String(options.rated_mw ?? "1"));
+    g.setAttribute("vn_in_kv", String(options.vn_in_kv ?? "0.8"));
+    g.setAttribute("vn_out_kv", String(options.vn_out_kv ?? "0.4"));
+    g.setAttribute("efficiency_percent", String(options.efficiency_percent ?? "98"));
+    g.setAttribute("no_load_loss_kw", String(options.no_load_loss_kw ?? "1"));
+    g.setAttribute("bidirectional", String(options.bidirectional ?? "false"));
+    // Droop, and smoothing behind a store
+    g.setAttribute("droop_percent", String(options.droop_percent ?? "5"));
+    g.setAttribute("smoothing_tau_s", String(options.smoothing_tau_s ?? "10"));
+    g.setAttribute("soc_ref_percent", String(options.soc_ref_percent ?? "50"));
+    g.setAttribute("soc_gain", String(options.soc_gain ?? "0.1"));
+    g.setAttribute("in_service", String(options.in_service ?? "true"));
+    // For the EMT study: a dual active bridge, its switching frequency, current limit and output capacitor (0: 2 ms of its rating)
+    g.setAttribute("emt_model", options.emt_model || "average");
+    g.setAttribute("switching_khz", String(options.switching_khz ?? "20"));
+    g.setAttribute("current_limit_pu", String(options.current_limit_pu ?? "1.2"));
+    g.setAttribute("c_out_mf", String(options.c_out_mf ?? "0"));
+    // For the EMT and DC fault studies: its output and input capacitors' ESR and ESL (0: none)
+    g.setAttribute("c_out_esr_mohm", String(options.c_out_esr_mohm ?? "0"));
+    g.setAttribute("c_out_esl_uh", String(options.c_out_esl_uh ?? "0"));
+    g.setAttribute("c_in_esr_mohm", String(options.c_in_esr_mohm ?? "0"));
+    g.setAttribute("c_in_esl_uh", String(options.c_in_esl_uh ?? "0"));
+    // Smoothing, for the EMT study: its hold-up voltage (0: none)
+    g.setAttribute("hold_up_pu", String(options.hold_up_pu ?? "0"));
+
+    g.setAttribute("Economic_parameters", "");
+    g.setAttribute("cost_per_unit_by_currency", options.cost_per_unit_by_currency || "{}");
+
+    grafka.getModel().setValue(vertex, g);
+}
+
+/**
+ * A battery's, supercapacitor's, flywheel's, SOFC system's or PV array's
+ * attributes on drop: its defaults (utils/derParameters.js), or an import's values.
+ */
+export function configureDerAttributes(kind, grafka, vertex, options = {}) {
+    options = importedOptions(options);
+    var g = mxUtils.createXmlDocument().createElement("object");
+    var defaults = derDefaults(kind);
+    g.setAttribute("name", options.name || defaults.name || kind);
+    g.setAttribute("Load_flow_parameters", "");
+    Object.keys(defaults).forEach(function (key) {
+        if (key === "name") return;
+        g.setAttribute(key, String(options[key] ?? defaults[key]));
+    });
+    g.setAttribute("Economic_parameters", "");
+    g.setAttribute("cost_per_unit_by_currency", options.cost_per_unit_by_currency || "{}");
+    grafka.getModel().setValue(vertex, g);
+}
+
+export const configureBatteryAttributes = (grafka, vertex, options) => configureDerAttributes('Battery', grafka, vertex, options);
+export const configureSupercapacitorAttributes = (grafka, vertex, options) => configureDerAttributes('Supercapacitor', grafka, vertex, options);
+export const configureFlywheelAttributes = (grafka, vertex, options) => configureDerAttributes('Flywheel', grafka, vertex, options);
+export const configureSofcAttributes = (grafka, vertex, options) => configureDerAttributes('SOFC', grafka, vertex, options);
+export const configurePvArrayAttributes = (grafka, vertex, options) => configureDerAttributes('PV Array', grafka, vertex, options);
+export const configurePcsAttributes = (grafka, vertex, options) => configureDerAttributes('PCS', grafka, vertex, options);
+
+/** The DC breaker's symbol, open or closed. */
+export function updateDcBreakerCellStyle(grafka, vertex, closed) {
+    if (!grafka || !vertex) return;
+    var style = grafka.getModel().getStyle(vertex) || "";
+    if (typeof style !== "string" || style.indexOf("shapeELXXX=DC Breaker") < 0) return;
+    var newImg = (closed === true || closed === "true") ? "images/electrical/sym-dc-breaker-closed.svg" : "images/electrical/sym-dc-breaker.svg";
+    var newStyle = style.replace(/image=images\/electrical\/sym-dc-breaker(-closed)?\.svg/g, "image=" + newImg);
+    if (newStyle !== style) grafka.setCellStyle(newStyle, [vertex]);
+}
+
+export function configureDcBreakerAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
+    var g = mxUtils.createXmlDocument().createElement("object");
+    g.setAttribute("name", options.name || "DC Breaker");
+
+    // Between a DC bus and a DC cable, a VSC, a DC load or source, or a second DC bus
+    g.setAttribute("Load_flow_parameters", "");
+    var closed = String(options.closed ?? "true");
+    g.setAttribute("closed", closed);
+    g.setAttribute("breaker_type", options.breaker_type || "solid_state");
+    g.setAttribute("rated_voltage_kv", String(options.rated_voltage_kv ?? "1"));
+    g.setAttribute("rated_current_ka", String(options.rated_current_ka ?? "1"));
+    g.setAttribute("breaking_capacity_ka", String(options.breaking_capacity_ka ?? "20"));
+    g.setAttribute("trip_current_ka", String(options.trip_current_ka ?? "2"));
+    // For the DC fault and EMT studies
+    g.setAttribute("opening_time_ms", String(options.opening_time_ms ?? "0.01"));
+    g.setAttribute("limiting_inductance_mh", String(options.limiting_inductance_mh ?? "0.01"));
+    g.setAttribute("arrester_clamp_kv", String(options.arrester_clamp_kv ?? "1.5"));
+    g.setAttribute("arrester_energy_kj", String(options.arrester_energy_kj ?? "50"));
+
+    g.setAttribute("Economic_parameters", "");
+    g.setAttribute("cost_per_unit_by_currency", options.cost_per_unit_by_currency || "{}");
+
+    grafka.getModel().setValue(vertex, g);
+    updateDcBreakerCellStyle(grafka, vertex, closed);
+}
+
+export function configureDcDiodeAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
+    var g = mxUtils.createXmlDocument().createElement("object");
+    g.setAttribute("name", options.name || "DC Diode");
+
+    // Between two DC buses: conducts from its left pin (anode) to its right (cathode) only
+    g.setAttribute("Load_flow_parameters", "");
+    g.setAttribute("v_f_v", String(options.v_f_v ?? "1.6"));
+    g.setAttribute("r_on_mohm", String(options.r_on_mohm ?? "0.1"));
+    g.setAttribute("rated_current_ka", String(options.rated_current_ka ?? "1.5"));
+    g.setAttribute("in_service", String(options.in_service ?? "true"));
+
+    g.setAttribute("Economic_parameters", "");
+    g.setAttribute("cost_per_unit_by_currency", options.cost_per_unit_by_currency || "{}");
+
+    grafka.getModel().setValue(vertex, g);
+}
+
 export function configureSourceDcAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "Source DC");
     
     g.setAttribute("Load_flow_parameters", "");
     g.setAttribute("vm_pu", options.vm_pu || "1.0");
+
+    // For the DC fault study: its internal resistance and inductance
+    g.setAttribute("Short_circuit_parameters", "");
+    g.setAttribute("r_sc_mohm", String(options.r_sc_mohm ?? "20"));
+    g.setAttribute("l_sc_uh", String(options.l_sc_uh ?? "10"));
     
     // Economic parameters
     g.setAttribute("Economic_parameters", "");
@@ -1343,6 +1709,7 @@ export function updateSwitchCellStyle(grafka, vertex, closed) {
 }
 
 export function configureSwitchAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "Switch");
     
@@ -1404,6 +1771,18 @@ export function configureSwitchAttributes(grafka, vertex, options = {}) {
     g.setAttribute("t_z1", options.t_z1 !== undefined ? String(options.t_z1) : "0");
     g.setAttribute("t_z2", options.t_z2 !== undefined ? String(options.t_z2) : "0.3");
     g.setAttribute("t_z3", options.t_z3 !== undefined ? String(options.t_z3) : "0.6");
+    g.setAttribute("U_pu", options.U_pu !== undefined ? String(options.U_pu) : "0.5");
+    g.setAttribute("t_u", options.t_u !== undefined ? String(options.t_u) : "0.5");
+    g.setAttribute("bf_time_s", options.bf_time_s !== undefined ? String(options.bf_time_s) : "0");
+    g.setAttribute("arc_t_s", options.arc_t_s !== undefined ? String(options.arc_t_s) : "0");
+    g.setAttribute("arc_i_a", options.arc_i_a !== undefined ? String(options.arc_i_a) : "0");
+    g.setAttribute("arc_block_pcs", options.arc_block_pcs !== undefined ? String(options.arc_block_pcs) : "false");
+    g.setAttribute("bdiff_i_a", options.bdiff_i_a !== undefined ? String(options.bdiff_i_a) : "0");
+    g.setAttribute("bdiff_slope", options.bdiff_slope !== undefined ? String(options.bdiff_slope) : "0.3");
+    g.setAttribute("bdiff_t_s", options.bdiff_t_s !== undefined ? String(options.bdiff_t_s) : "0.05");
+    g.setAttribute("intertrip_bus", options.intertrip_bus !== undefined ? String(options.intertrip_bus) : "false");
+    g.setAttribute("alarm_ie_a", options.alarm_ie_a !== undefined ? String(options.alarm_ie_a) : "0");
+    g.setAttribute("alarm_t_s", options.alarm_t_s !== undefined ? String(options.alarm_t_s) : "10");
 
     // Pandapower JSON import: branch refs when only one graph edge is drawn (Switch ↔ Bus).
     if (options.pp_import_bus) {
@@ -1418,6 +1797,7 @@ export function configureSwitchAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureVscAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "VSC");
     
@@ -1428,9 +1808,32 @@ export function configureVscAttributes(grafka, vertex, options = {}) {
     g.setAttribute("r_dc_ohm", options.r_dc_ohm || "0.01");   // Internal DC resistance
     g.setAttribute("control_mode_ac", options.control_mode_ac || "vm_pu");  // 'vm_pu' or 'q_mvar'
     g.setAttribute("control_value_ac", options.control_value_ac || "1.0");  // AC control setpoint
-    g.setAttribute("control_mode_dc", options.control_mode_dc || "p_mw");   // 'vm_pu' or 'p_mw'
+    g.setAttribute("control_mode_dc", options.control_mode_dc || "p_mw");   // 'vm_pu', 'p_mw' or 'follow_load'
     g.setAttribute("control_value_dc", options.control_value_dc || "0.0");  // DC control setpoint
     g.setAttribute("in_service", options.in_service !== undefined ? options.in_service : true);
+    // Its rating where it runs: inlet air, altitude, their derating curves, its short-time overload (blank: nameplate)
+    for (const key of ["inlet_c", "altitude_m", "derate_temp_curve", "derate_altitude_curve", "overload_curve", "follow_tau_s",
+                       "soc_balance_gain"]) {
+        g.setAttribute(key, String(options[key] ?? ""));
+    }
+    // For the EMT study, holding its DC bus: easing off as its AC frequency falls, from start to end (0: never)
+    g.setAttribute("ease_f_start_hz", String(options.ease_f_start_hz ?? "0"));
+    g.setAttribute("ease_f_end_hz", String(options.ease_f_end_hz ?? "0"));
+    // ...and backing off at once on an AC voltage dip (0: never), to its floor, back over its restore time
+    g.setAttribute("uv_ease_pu", String(options.uv_ease_pu ?? "0"));
+    g.setAttribute("uv_floor_pu", String(options.uv_floor_pu ?? "0.5"));
+    g.setAttribute("uv_restore_s", String(options.uv_restore_s ?? "5"));
+    // For the EMT study: its rating (0: 1.25 x its load-flow power), DC link (0: 4 ms of its rating) and current limit
+    g.setAttribute("rated_mva", String(options.rated_mva ?? "0"));
+    g.setAttribute("dc_link_mf", String(options.dc_link_mf ?? "0"));
+    // For the EMT and DC fault studies: its DC link's ESR and ESL (0: none)
+    g.setAttribute("dc_link_esr_mohm", String(options.dc_link_esr_mohm ?? "0"));
+    g.setAttribute("dc_link_esl_uh", String(options.dc_link_esl_uh ?? "0"));
+    g.setAttribute("current_limit_pu", String(options.current_limit_pu ?? "1.2"));
+    g.setAttribute("emt_model", options.emt_model || "average");       // 'average' or 'switching'
+    g.setAttribute("spectrum", options.spectrum || "afe");             // harmonic study: 'afe', 'six_pulse' or 'none'
+    g.setAttribute("switching_khz", String(options.switching_khz ?? "5"));
+    g.setAttribute("current_loop_hz", String(options.current_loop_hz ?? "500"));   // EMT: its current loop's bandwidth
     
     // Economic parameters
     g.setAttribute("Economic_parameters", "");
@@ -1441,6 +1844,7 @@ export function configureVscAttributes(grafka, vertex, options = {}) {
 }
 
 export function configureB2bVscAttributes(grafka, vertex, options = {}) {
+    options = importedOptions(options);
     var g = mxUtils.createXmlDocument().createElement("object");
     g.setAttribute("name", options.name || "B2B VSC");
     
@@ -1502,6 +1906,20 @@ if (typeof window !== 'undefined') {
     window.configureDcBusAttributes = configureDcBusAttributes;
     window.configureLoadDcAttributes = configureLoadDcAttributes;
     window.configureSourceDcAttributes = configureSourceDcAttributes;
+    window.configureDcCapacitorAttributes = configureDcCapacitorAttributes;
+    window.configureDcBreakerAttributes = configureDcBreakerAttributes;
+    window.configureDcDiodeAttributes = configureDcDiodeAttributes;
+    window.configureDcDcConverterAttributes = configureDcDcConverterAttributes;
+    window.configureDerAttributes = configureDerAttributes;
+    window.configureBatteryAttributes = configureBatteryAttributes;
+    window.configureSupercapacitorAttributes = configureSupercapacitorAttributes;
+    window.configureFlywheelAttributes = configureFlywheelAttributes;
+    window.configureSofcAttributes = configureSofcAttributes;
+    window.configurePvArrayAttributes = configurePvArrayAttributes;
+    window.configurePcsAttributes = configurePcsAttributes;
+    window.ELECTRISIM_DER_TYPES = DER_TYPES;
+    window.configureSstAttributes = configureSstAttributes;
+    window.updateDcBreakerCellStyle = updateDcBreakerCellStyle;
     window.configureSwitchAttributes = configureSwitchAttributes;
     window.updateSwitchCellStyle = updateSwitchCellStyle;
     window.configureVscAttributes = configureVscAttributes;

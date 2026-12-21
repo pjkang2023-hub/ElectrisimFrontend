@@ -1,5 +1,4 @@
 import { Dialog } from '../Dialog.js';
-import { ensureSubscriptionFunctions } from '../ensureSubscriptionFunctions.js';
 import { SIMULATION_FORM_SCROLL_STYLE, SIMULATION_INFO_BANNER_STYLE } from '../utils/dialogStyles.js';
 
 console.log('RPCDialog.js LOADED');
@@ -394,6 +393,15 @@ export function estimateRpcInstalledMw(graph, generatorCellIds = null) {
         if (!cell || !cell.value) return;
         if (idSet && !idSet.has(String(cell.getId()))) return;
         const style = cell.getStyle();
+        // Storage counts when it is chosen as a plant unit (grid code P-Q):
+        // its rating as the backend takes it - min(Sn, Pmax charge and
+        // discharge), or its diagram P where it has none.
+        if (idSet && /shapeELXXX=Storage(;|$)/.test(String(style || ''))) {
+            const num = (k) => Math.abs(parseFloat(cell.value.getAttribute?.(k))) || 0;
+            const caps = [num('sn_mva'), num('max_p_mw'), num('min_p_mw')].filter((v) => v > 0);
+            totalP += caps.length ? Math.min(...caps) : num('p_mw');
+            return;
+        }
         if (!rpcPlantGeneratorKind(null, style)) return;
         try {
             const snAttr = cell.value.attributes?.getNamedItem('sn_mva');
@@ -561,12 +569,32 @@ export class RPCDialog extends Dialog {
                 const fallback = plantKind === 'Wind Turbine'
                     ? `WT ${cell.getId()}`
                     : `SGen ${cell.getId()}`;
+                let bus = null;
+                (model.getEdges ? model.getEdges(cell) : (cell.edges || [])).forEach((edge) => {
+                    const other = edge.source === cell ? edge.target : edge.source;
+                    if (!bus && other && /shapeELXXX=Bus(;|$)/.test(String(other.getStyle ? other.getStyle() : other.style))) {
+                        bus = other.getId();
+                    }
+                });
                 plantGens.push({
                     value: cell.getId(),
-                    label: `${name || fallback} (${plantKind})`
+                    label: `${name || fallback} (${plantKind})`,
+                    bus,
+                    p: Math.abs(parseFloat(cell.value?.getAttribute?.('p_mw'))) || Math.abs(parseFloat(cell.value?.getAttribute?.('sn_mva'))) || 0,
                 });
             }
         });
+
+        // The plant's own bus by default - its largest unit's - with the units
+        // there. The first bus was the default: the transmission grid's 110 kV
+        // busbar, which carries the whole network's load, so the P-Q measured
+        // that load, not the plant.
+        const largest = [...plantGens].sort((a, b) => b.p - a.p)[0];
+        const plantBus = largest && largest.bus;
+        if (plantBus) {
+            busbars.forEach((b) => { if (b.value === plantBus) b.default = true; });
+            plantGens.forEach((g) => { g.checked = g.bus === plantBus; });
+        }
 
         const pccParam = this.parameters.find(p => p.id === 'pccBusId');
         if (pccParam) pccParam.options = busbars.length ? busbars : [{ value: '', label: 'No buses found' }];
@@ -642,7 +670,7 @@ export class RPCDialog extends Dialog {
             cb.type = 'checkbox';
             cb.value = opt.value || '';
             const hasValue = !!cb.value;
-            cb.checked = hasValue;
+            cb.checked = hasValue && opt.checked !== false;
             cb.disabled = !hasValue;
             cb.dataset.label = opt.label || '';
             row.appendChild(cb);
@@ -1022,7 +1050,7 @@ export class RPCDialog extends Dialog {
             if (!isNaN(pn) && pn > 0) pRated = pn;
         }
         if (!(pRated > 0) && this.graph) {
-            pRated = estimateRpcInstalledMw(this.graph);
+            pRated = this._estimateInstalledCapacity();
         }
         if (!(pRated > 0)) {
             if (!silent) {
@@ -1037,6 +1065,7 @@ export class RPCDialog extends Dialog {
         this.uqRequirementRows.forEach(r => { if (r.tr.parentNode) tbody.removeChild(r.tr); });
         this.uqRequirementRows = [];
         scaled.forEach(row => this._addUqRequirementRow(tbody, row.u, row.qMin, row.qMax));
+        this._uqTemplateKey = templateKey;
         if (options.fillVoltageLevels !== false) {
             this._fillVoltageLevelsFromUqRows();
         }
@@ -1074,6 +1103,7 @@ export class RPCDialog extends Dialog {
             inp.type = 'number';
             inp.step = 'any';
             inp.value = val !== '' ? String(val) : '';
+            inp.addEventListener('input', () => { this._uqTemplateKey = null; });
             Object.assign(inp.style, {
                 width: '100%', padding: '4px 6px', border: '1px solid #ced4da',
                 borderRadius: '3px', fontSize: '13px', boxSizing: 'border-box'
@@ -1094,7 +1124,9 @@ export class RPCDialog extends Dialog {
         delBtn.onclick = () => {
             tbody.removeChild(tr);
             this.uqRequirementRows = this.uqRequirementRows.filter(r => r.tr !== tr);
+            this._uqTemplateKey = null;
         };
+        if (uVal === '' && qMinVal === '' && qMaxVal === '') this._uqTemplateKey = null;
         tdDel.appendChild(delBtn);
         tr.appendChild(tdDel);
         tbody.appendChild(tr);
@@ -1381,6 +1413,7 @@ export class RPCDialog extends Dialog {
             const qMax = +(r.q_max_pu * pRated).toFixed(2);
             this._addRequirementRow(this._requirementsBody, pMw, qMin, qMax);
         });
+        this._pqTemplateKey = templateKey;
 
         const pairedUq = PQ_TO_UQ_TEMPLATE[templateKey];
         if (pairedUq && this._uqTemplateSelect) {
@@ -1393,9 +1426,32 @@ export class RPCDialog extends Dialog {
                     this._uqTemplateDescEl.style.display = 'block';
                 }
                 this._renderUqTemplatePreview(pairedUq);
-                this._applyUqTemplate(pairedUq, { silent: true });
+                this._applyUqTemplate(pairedUq, { silent: true, fillVoltageLevels: options.fillVoltageLevels });
             }
         }
+    }
+
+    /**
+     * Keep template-filled requirement tables scaled to the plant. They hold
+     * MW / Mvar, computed from Pn when the template was applied; choosing other
+     * units or another Pn left them sized for the old plant (the default 2.3 MW
+     * of PV and wind for a 2.0 MW wind farm alone). A table edited by hand is
+     * left alone.
+     */
+    _followPlantForTemplates() {
+        const rescale = () => {
+            if (this._pqTemplateKey) {
+                this._applyTemplate(this._pqTemplateKey, { silent: true, fillVoltageLevels: false });
+            }
+            if (this._uqTemplateKey) {
+                this._applyUqTemplate(this._uqTemplateKey, { silent: true, fillVoltageLevels: false });
+            }
+        };
+        this._rescaleTemplatesToPlant = rescale;
+        const units = this.inputs.get('generatorIds');
+        ((units && units._multiCheckboxes) || []).forEach(cb => cb.addEventListener('change', rescale));
+        [this.inputs.get('pnMw'), this.inputs.get('pMaxMw'), this._pRatedInput]
+            .forEach(inp => inp && inp.addEventListener('input', rescale));
     }
 
     _estimateInstalledCapacity() {
@@ -1416,6 +1472,7 @@ export class RPCDialog extends Dialog {
             inp.type = 'number';
             inp.step = 'any';
             inp.value = val;
+            inp.addEventListener('input', () => { this._pqTemplateKey = null; });
             Object.assign(inp.style, {
                 width: '100%', padding: '4px', border: '1px solid #ced4da',
                 borderRadius: '3px', fontSize: '13px', boxSizing: 'border-box'
@@ -1436,7 +1493,9 @@ export class RPCDialog extends Dialog {
         delBtn.onclick = () => {
             tbody.removeChild(tr);
             this.requirementRows = this.requirementRows.filter(r => r.tr !== tr);
+            this._pqTemplateKey = null;
         };
+        if (p === '' && qMin === '' && qMax === '') this._pqTemplateKey = null;
         tdDel.appendChild(delBtn);
         tr.appendChild(tdDel);
         tbody.appendChild(tr);
@@ -1532,17 +1591,6 @@ export class RPCDialog extends Dialog {
         }
 
         return values;
-    }
-
-    async checkSubscriptionStatus() {
-        try {
-            await ensureSubscriptionFunctions();
-            if (window.checkSubscriptionStatus) return await window.checkSubscriptionStatus();
-            if (window.SubscriptionManager?.checkSubscriptionStatus) return await window.SubscriptionManager.checkSubscriptionStatus();
-            return false;
-        } catch (e) {
-            throw e;
-        }
     }
 
     show(callback) {
@@ -1685,21 +1733,9 @@ export class RPCDialog extends Dialog {
 
         applyButton.onclick = async (e) => {
             e.preventDefault();
-            try {
-                const hasSub = await this.checkSubscriptionStatus();
-                if (!hasSub) {
-                    cleanupAndClose();
-                    if (window.showSubscriptionModal) window.showSubscriptionModal();
-                    else alert('A subscription is required to use Reactive Power Capability analysis.');
-                    return;
-                }
-                const values = this.getFormValues();
-                if (this.callback) this.callback(values);
-                cleanupAndClose();
-            } catch (error) {
-                console.error('RPCDialog error:', error);
-                alert('Unable to verify subscription status. Please try again.');
-            }
+            const values = this.getFormValues();
+            if (this.callback) this.callback(values);
+            cleanupAndClose();
         };
 
         buttonContainer.appendChild(cancelButton);

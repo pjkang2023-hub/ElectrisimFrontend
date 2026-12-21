@@ -8,9 +8,13 @@ import {
     normalizeProfileLength
 } from '../utils/timeSeriesProfiles.js';
 import { attachBackdropCloseHandler } from '../utils/dialogStyles.js';
+import { getLoadProfileLibrary } from '../utils/loadProfileLibrary.js';
 
 const LOAD_TYPES = new Set(['Load', 'Asymmetric Load']);
-const GEN_TYPES = new Set(['Generator', 'Static Generator', 'Asymmetric Static Generator', 'PV System', 'PVSystem']);
+// A Wind Turbine is a static generator to the backend; leaving it out meant a
+// wind farm drawn with turbine symbols could not be given a profile at all.
+const GEN_TYPES = new Set(['Generator', 'Static Generator', 'Asymmetric Static Generator', 'PV System', 'PVSystem',
+    'Wind Turbine']);
 
 function parseCellStyle(style) {
     if (!style) return null;
@@ -31,6 +35,7 @@ function getCellAttr(cell, attrName) {
 function collectProfileElements(graph) {
     const elements = [];
     if (!graph?.getModel) return elements;
+    const library = getLoadProfileLibrary(graph);
     const cells = graph.getModel().getChildCells(graph.getDefaultParent(), true, true) || [];
     for (const cell of cells) {
         const styleStr = cell.getStyle?.();
@@ -51,11 +56,15 @@ function collectProfileElements(graph) {
         const userFriendlyName = getCellAttr(cell, 'name') || technicalName;
         const basePMw = parseFloat(getCellAttr(cell, 'p_mw')) || (elementType === 'load' ? 15 : 20);
 
+        // A load following a profile from the diagram's library takes it
+        // instead of the values entered here.
+        const profileId = elementType === 'load' ? (getCellAttr(cell, 'load_profile_id') || '') : '';
         elements.push({
             key: technicalName,
             label: userFriendlyName,
             elementType,
-            basePMw
+            basePMw,
+            libraryProfile: profileId ? (library[profileId]?.name || `${profileId} (not in the library)`) : ''
         });
     }
     return elements;
@@ -118,10 +127,40 @@ class TimeSeriesSimulationDialog {
         // Duration
         const tsSection = document.createElement('div');
         tsSection.innerHTML = '<h3 style="margin: 0 0 12px 0; color: #007cba; font-size: 15px;">Simulation horizon</h3>';
-        const timeStepsEl = this.createNumberInput('time_steps', 'Duration (hours / time steps)', '24', '1', '8760',
-            'Each time step runs one AC power flow (1 hour by default).');
+        const timeStepsEl = this.createNumberInput('time_steps', 'Duration (time steps)', '24', '1', '8760',
+            'Each time step runs one AC power flow.');
         tsSection.appendChild(timeStepsEl);
         const timeStepsInput = timeStepsEl.querySelector('#time_steps');
+        const stepSizeEl = this.createNumberInput('time_step_s', 'Time step (s)', '3600', 'any', '86400',
+            '3600 s (an hour) by default. Loads following a profile from the load profile library take its value '
+            + 'at each step, or its mean over the step when the step is longer than the profile\'s samples.');
+        tsSection.appendChild(stepSizeEl);
+        // The microgrid's rule-based dispatch.
+        const dispatchWrap = document.createElement('label');
+        dispatchWrap.style.cssText = 'display:flex; gap:8px; align-items:flex-start; font-size:13px; margin-top:8px;';
+        const dispatchBox = document.createElement('input');
+        dispatchBox.type = 'checkbox';
+        dispatchBox.id = 'microgrid_dispatch';
+        dispatchWrap.appendChild(dispatchBox);
+        dispatchWrap.appendChild(document.createTextNode('Microgrid dispatch: PV at its maximum power; SOFCs follow the '
+            + 'demand averaged (time constant below), within their ramp rates; batteries behind dispatch converters or '
+            + 'grid-following PCS take what the grid would supply, within their windows and C-rates. Islanded, load is '
+            + 'shed or PV curtailed when the grid-forming PCS\'s batteries cannot follow.'));
+        tsSection.appendChild(dispatchWrap);
+        tsSection.appendChild(this.createNumberInput('sofc_tau_s', 'SOFC demand averaging (s)', '900', 'any', '86400',
+            'Under the dispatch, each SOFC follows the demand averaged over this.'));
+        // Secondary control: the SOFCs also bring the grid-forming stations' batteries back to a set-point.
+        const secondaryEl = this.createNumberInput('secondary_soc_percent', 'Secondary control: hold the grid-forming '
+            + 'batteries at state of charge (%)', '', 'any', '100',
+            'Blank: off, the batteries drift with the load. Under the dispatch the SOFCs also make up what the '
+            + 'batteries behind grid-forming PCS hold short of this (or give up what they hold over it), over the '
+            + 'restore time below.');
+        secondaryEl.querySelector('input').placeholder = 'off';
+        tsSection.appendChild(secondaryEl);
+        const restoreEl = this.createNumberInput('secondary_restore_h', 'Secondary control restore time (h)', '1', 'any',
+            '168', 'Several times the SOFC demand averaging, or the batteries swing about the set-point.');
+        restoreEl.querySelector('input').min = '0';
+        tsSection.appendChild(restoreEl);
         form.appendChild(tsSection);
 
         // Load & generation profiles
@@ -156,7 +195,7 @@ class TimeSeriesSimulationDialog {
             { value: 'solar', label: 'Solar' },
             { value: 'wind', label: 'Wind' },
             { value: 'variable', label: 'Variable' }
-        ], 'Scale factors applied to each generator\'s base P.');
+        ], 'Scale factors applied to each static generator\'s base P (PV, wind).');
         genPresetWrap.style.flex = '1 1 140px';
         quickRow.appendChild(genPresetWrap);
 
@@ -176,7 +215,7 @@ class TimeSeriesSimulationDialog {
         quickRow.appendChild(mkQuickBtn('Apply load preset → all loads', 'Fill every load with scale factors from the load shape', () => {
             this.applyPresetToEditors('load', this._loadPresetSelect.value);
         }));
-        quickRow.appendChild(mkQuickBtn('Apply gen preset → all generators', 'Fill every generator/sgen with scale factors from the generation shape', () => {
+        quickRow.appendChild(mkQuickBtn('Apply gen preset → static generators (PV, wind)', 'Fill every static generator with scale factors from the generation shape; synchronous generators keep theirs', () => {
             this.applyPresetToEditors('gen', this._genPresetSelect.value);
         }));
         quickRow.appendChild(mkQuickBtn('Random MW (tutorial) → all', 'Notebook-style random absolute MW for every element', () => {
@@ -213,7 +252,8 @@ class TimeSeriesSimulationDialog {
         const exportCheckbox = document.createElement('input');
         exportCheckbox.type = 'checkbox';
         exportCheckbox.id = 'export_to_xlsx';
-        exportCheckbox.checked = true;
+        // Off unless asked for: on, every run saved a file to the user's downloads.
+        exportCheckbox.checked = false;
         const exportLabel = document.createElement('label');
         exportLabel.htmlFor = 'export_to_xlsx';
         exportLabel.textContent = 'Download Excel report automatically when results open';
@@ -280,22 +320,16 @@ class TimeSeriesSimulationDialog {
 
         const runSimulation = async () => {
             try {
-                const hasSubscription = await this.checkSubscriptionStatus();
-                if (!hasSubscription) {
-                    document.body.removeChild(overlay);
-                    if (window.showSubscriptionModal) window.showSubscriptionModal();
-                    else alert('A subscription is required to use the Time Series Simulation feature.');
-                    return;
-                }
-
                 if (this.profileElements.length === 0) {
                     alert('Add at least one Load or Generator/Static Generator to the diagram.');
                     return;
                 }
 
                 const timeSteps = Math.max(1, Math.min(8760, parseInt(getField('time_steps').value, 10) || 24));
+                const stepS = parseFloat(getField('time_step_s')?.value);
                 const params = {
                     time_steps: timeSteps,
+                    time_step_s: stepS > 0 ? stepS : 3600,
                     profile_mode: 'custom',
                     load_profile: getField('quick_load_preset')?.value || 'constant',
                     generation_profile: getField('quick_gen_preset')?.value || 'constant',
@@ -304,6 +338,10 @@ class TimeSeriesSimulationDialog {
                     calculate_voltage_angles: getField('calculate_voltage_angles').value,
                     init: getField('init').value,
                     export_to_xlsx: exportCheckbox.checked,
+                    microgrid_dispatch: !!document.getElementById('microgrid_dispatch')?.checked,
+                    sofc_tau_s: parseFloat(getField('sofc_tau_s')?.value) || 900,
+                    secondary_soc_percent: getField('secondary_soc_percent')?.value?.trim() || '',
+                    secondary_restore_h: parseFloat(getField('secondary_restore_h')?.value) || 1,
                     element_profiles: {}
                 };
 
@@ -315,13 +353,13 @@ class TimeSeriesSimulationDialog {
                     }
                     let mode = editor.modeSelect.value;
                     const maxVal = Math.max(...values.map(v => Math.abs(Number(v))));
-                    const baseP = editor.basePMw || 1;
-                    const looksLikeAbsolute = maxVal > 3 || (maxVal >= baseP * 0.2 && maxVal <= baseP * 1.05);
-                    if (mode === 'scale' && looksLikeAbsolute) {
-                        alert(
-                            `"${editor.label}" is set to Scale factor but the values look like MW (max ${maxVal.toFixed(2)}, base P ${baseP} MW).\n\n` +
-                            'Switch to Absolute P (MW), or enter scale factors typically between 0 and 2.'
-                        );
+                    // Only a factor no profile would use: comparing it with base P
+                    // refused every preset (1.0 "looked like MW" for a 1-5 MW element).
+                    if (mode === 'scale' && maxVal > 3 && !confirm(
+                        `"${editor.label}" is set to Scale factor and reaches ${maxVal.toFixed(2)} × its base P ` +
+                        `(${editor.basePMw} MW). Were these meant as MW?\n\n` +
+                        'OK runs them as scale factors; Cancel returns to the dialog.'
+                    )) {
                         return;
                     }
                     params.element_profiles[editor.key] = {
@@ -336,11 +374,7 @@ class TimeSeriesSimulationDialog {
                 if (callback) callback(params);
             } catch (error) {
                 console.error('TimeSeriesSimulationDialog: Error:', error);
-                if (error.message?.includes('Token expired')) {
-                    alert('Your session has expired. Please log in again.');
-                } else {
-                    alert('Unable to verify subscription status. Please try again.');
-                }
+                alert('Error: ' + (error?.message || error));
             }
         };
 
@@ -358,7 +392,9 @@ class TimeSeriesSimulationDialog {
         const n = parseInt(this._timeStepsInput?.value, 10) || 24;
         for (const editor of this.profileEditors) {
             const isLoad = editor.elementType === 'load';
-            const isGen = editor.elementType === 'gen' || editor.elementType === 'sgen';
+            // Static generators only: the Solar shape put a gas engine at
+            // 0 MW every night. A synchronous machine follows a profile of its own.
+            const isGen = editor.elementType === 'sgen';
             if (kind === 'load' && !isLoad) continue;
             if (kind === 'gen' && !isGen) continue;
             editor.modeSelect.value = 'scale';
@@ -398,7 +434,9 @@ class TimeSeriesSimulationDialog {
             o.textContent = opt.label;
             modeSelect.appendChild(o);
         });
-        modeSelect.value = 'absolute';
+        // Opens on the shape the selectors show (Constant: the load flow as
+        // drawn); it opened on random MW while they read "Constant".
+        modeSelect.value = 'scale';
         header.appendChild(modeSelect);
         card.appendChild(header);
 
@@ -407,12 +445,20 @@ class TimeSeriesSimulationDialog {
         const initialSteps = parseInt(this._timeStepsInput?.value, 10) || 24;
         hint.textContent = `Base P from diagram: ${el.basePMw} MW — enter ${initialSteps} values`;
         card.appendChild(hint);
+        if (el.libraryProfile) {
+            const follows = document.createElement('div');
+            follows.style.cssText = 'font-size:12px;color:#0c5460;background:#d1ecf1;border-radius:4px;padding:5px 8px;margin-bottom:6px;';
+            follows.textContent = `Follows the load profile "${el.libraryProfile}" from the library: the values below are not used.`;
+            card.appendChild(follows);
+        }
 
         const textarea = document.createElement('textarea');
         textarea.rows = 3;
         textarea.placeholder = 'e.g. 10, 12, 8, 15, … (one value per hour)';
         textarea.style.cssText = 'width:100%;box-sizing:border-box;padding:8px;border:1px solid #ccc;border-radius:4px;font-family:Consolas,monospace;font-size:12px;resize:vertical;';
-        const initial = buildRandomAbsoluteProfile(initialSteps, el.basePMw);
+        const initial = el.elementType === 'load'
+            ? buildLoadPresetProfile(this._loadPresetSelect?.value || 'constant', initialSteps)
+            : buildGenerationPresetProfile(this._genPresetSelect?.value || 'constant', initialSteps);
         textarea.value = formatProfileValues(initial);
         card.appendChild(textarea);
 
@@ -469,13 +515,6 @@ class TimeSeriesSimulationDialog {
         for (const editor of this.profileEditors || []) {
             editor.hint.textContent = `Base P from diagram: ${editor.basePMw} MW — enter ${n} values`;
         }
-    }
-
-    async checkSubscriptionStatus() {
-        if (window.ensureSubscriptionFunctions) await window.ensureSubscriptionFunctions();
-        if (window.checkSubscriptionStatus) return window.checkSubscriptionStatus();
-        if (window.SubscriptionManager?.checkSubscriptionStatus) return window.SubscriptionManager.checkSubscriptionStatus();
-        return false;
     }
 
     createNumberInput(id, label, defaultValue, step, max, hintText) {

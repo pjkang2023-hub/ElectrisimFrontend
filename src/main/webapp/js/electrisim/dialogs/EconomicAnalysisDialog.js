@@ -5,8 +5,6 @@ import { getCurrencyOptionsForSelect } from '../utils/economicTabHelper.js';
 export class EconomicAnalysisDialog extends Dialog {
     constructor(editorUi) {
         super('Economic Analysis Parameters', 'Calculate');
-        this.requiresSubscription = true;
-        this.subscriptionFeatureName = 'Economic Analysis';
         this.ui = editorUi || window.App?.main?.editor?.editorUi;
         this.useModalFallback = true; // Avoid duplicate Cancel/Calculate buttons from DrawIO wrapper
         this.graph = this.ui?.editor?.graph;
@@ -73,7 +71,7 @@ export class EconomicAnalysisDialog extends Dialog {
         if (hasGenerators) {
             params.push({
                 id: 'generation_profile',
-                label: 'Generation profile',
+                label: 'Generation profile (static generators and wind turbines; synchronous generators keep their P)',
                 type: 'select',
                 options: [
                     { value: 'constant', label: 'Constant', default: true },

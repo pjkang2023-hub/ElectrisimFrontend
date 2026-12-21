@@ -4,8 +4,6 @@ import { Dialog } from '../Dialog.js';
 export class EigenvalueAnalysisDialog extends Dialog {
     constructor(editorUi) {
         super('Eigenvalue Analysis (ANDES EIG)', 'Run Analysis');
-        this.requiresSubscription = true;
-        this.subscriptionFeatureName = 'Eigenvalue Analysis (ANDES)';
         this.useStudyModalShell = true;
         this.studyModalBoxWidth = 640;
         this.ui = editorUi || window.App?.main?.editor?.editorUi;
@@ -42,6 +40,17 @@ export class EigenvalueAnalysisDialog extends Dialog {
 
     getDescription() {
         return 'Small-signal (eigenvalue) stability using ANDES. Linearizes around the power-flow operating point and requires a synchronous Generator or Static Generator with a renewable dynamic plant; External Grid alone is insufficient.';
+    }
+
+    /**
+     * Values keyed by parameter id. The base Dialog returns them as an array,
+     * which the caller read by name - so every field fell back to its
+     * default and nothing entered here reached the study.
+     */
+    getFormValues() {
+        const values = super.getFormValues();
+        const ids = this.parameters.filter((p) => p.type !== 'section').map((p) => p.id);
+        return Object.fromEntries(ids.map((id, i) => [id, values[i]]));
     }
 }
 

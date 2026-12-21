@@ -6,6 +6,8 @@
  *     → DC bus → Battery rack). PCS is the Storage element (AC load-flow).
  *     Battery DC Pmax is a tighter AC Storage P limit; the DC island is shown
  *     on the SLD but stripped before AC load-flow.
+ * With params.pcsPair, each PCS is the PCS element (grid-following) and each
+ * rack a Battery element behind it, on the same DC bus.
  */
 import {
     configureExternalGridAttributes,
@@ -17,6 +19,8 @@ import {
     configureThreeWindingTransformerAttributes,
     configureDcBusAttributes,
     configureSourceDcAttributes,
+    configurePcsAttributes,
+    configureBatteryAttributes,
 } from './configureAttributes.js';
 import {
     vertexStyleFromElectrisimSymbol,
@@ -55,11 +59,41 @@ const TRAFO_V_STYLE = vertexStyleFromElectrisimSymbol('sym-transformer-v', 'Tran
 const TRAFO_H_STYLE = vertexStyleFromElectrisimSymbol('sym-transformer', 'Transformer');
 const LOAD_STYLE = vertexStyleFromElectrisimSymbol('sym-load', 'Load');
 /** Image styles are built at use time so a stale catalog cannot freeze a blank rectangle. */
-function pcsStyle() {
-    return `${vertexStyleFromElectrisimSymbol('sym-pcs', 'Storage')};noLabel=1`;
+function pcsStyle(pair = false) {
+    return `${vertexStyleFromElectrisimSymbol('sym-pcs', pair ? 'PCS' : 'Storage')};noLabel=1`;
 }
-function batteryStyle() {
-    return `${vertexStyleFromElectrisimSymbol('sym-storage-v', 'Source DC')};noLabel=1`;
+function batteryStyle(pair = false) {
+    return pair
+        ? `${vertexStyleFromElectrisimSymbol('sym-battery', 'Battery')};noLabel=1`
+        : `${vertexStyleFromElectrisimSymbol('sym-storage-v', 'Source DC')};noLabel=1`;
+}
+
+/** The PCS element's attributes from the Storage nameplate: its rating, set power 0, grid-following. */
+function configurePairPcs(graph, cell, opts) {
+    configurePcsAttributes(graph, cell, {
+        name: opts.name || 'PCS',
+        control: 'grid_following',
+        s_rated_mva: String(opts.sn_mva ?? 5),
+        p_set_mw: '0',
+    });
+}
+
+/** The Battery element behind a pair PCS: its energy, DC voltage and C-rates from the plant's ratings. */
+function configurePairBattery(graph, cell, params, storage, name) {
+    const dcKv = Number(params.dcVoltage_kV) || 1.5;
+    const eMwh = Number(storage?.value?.getAttribute?.('max_e_mwh')) || Number(params.maxE_mwh) || 0;
+    const sn = Number(storage?.value?.getAttribute?.('s_rated_mva')) || Number(params.storageSnMva) || 5;
+    const energyMwh = eMwh > 0 ? eMwh : 2 * sn;
+    const pDis = Math.abs(Number(params.pMaxDischarge_MW) || 0) || sn;
+    const pChg = Math.abs(Number(params.pMaxCharge_MW) || 0) || sn;
+    configureBatteryAttributes(graph, cell, {
+        name,
+        sizing: 'ratings',
+        vn_v: String(dcKv * 1000),
+        capacity_kwh: String(energyMwh * 1000),
+        c_rate_discharge: String(Math.max(pDis / energyMwh, 0.01)),
+        c_rate_charge: String(Math.max(pChg / energyMwh, 0.01)),
+    });
 }
 
 /**
@@ -657,13 +691,23 @@ function storageNameplate(params, suggested, storName) {
     };
 }
 
-function insertStorage(graph, parent, bus, opts, role, offsetX = 0) {
+function insertStorage(graph, parent, bus, opts, role, offsetX = 0, pair = false) {
     const [sw, sh] = pcsSymbolSize();
     const bg = graph.getCellGeometry(bus);
     const cx = bg.x + bg.width / 2 - sw / 2 + offsetX;
     const cy = bg.y + bg.height + COMP_GAP;
-    const v = graph.insertVertex(parent, null, '', cx, cy, sw, sh, pcsStyle());
+    const v = graph.insertVertex(parent, null, '', cx, cy, sw, sh, pcsStyle(pair));
     const pcsName = opts.name || 'PCS';
+    if (pair) {
+        configurePairPcs(graph, v, opts);
+        setCellAttr(graph, v, 'max_e_mwh', opts.max_e_mwh ?? 0);
+        const edge = ensureEdge(graph, parent, v, bus, edgeStyleDeviceToBus(v, bus));
+        nudgeResultChild(graph, edge, BOX.storage);
+        tagRole(graph, v, role);
+        replaceRelativeLabels(graph, v, pcsName);
+        placeNameChild(graph, v, 0, 0.28);
+        return v;
+    }
     configureStorageAttributes(graph, v, {
         name: pcsName,
         p_mw: String(opts.p_mw ?? 0),
@@ -710,20 +754,24 @@ function placeDcRack(graph, parent, storage, idx, params, existing) {
     }
     ensureBusPlaceholder(graph, dcBus, BOX.dcBus);
 
-    const [bw, bh] = symWh('sym-storage-v', 40, 56);
+    const pair = params.pcsPair === true;
+    const [bw, bh] = pair ? symWh('sym-battery', 43, 56) : symWh('sym-storage-v', 40, 56);
     const battName = `Battery_${idx + 1}`;
     const battX = sg.x + sg.width / 2 - bw / 2;
     const battY = dcY + BUS_H + COMP_GAP;
     const battPmax = Math.abs(Number(params.batteryPmax_MW) || 0);
+    const configureRack = (cell) => (pair
+        ? configurePairBattery(graph, cell, params, storage, battName)
+        : configureSourceDcAttributes(graph, cell, { name: battName, vm_pu: '1.0' }));
     let rack = existing[`battery_${idx}`];
     if (!rack) {
-        rack = graph.insertVertex(parent, null, '', battX, battY, bw, bh, batteryStyle());
-        configureSourceDcAttributes(graph, rack, { name: battName, vm_pu: '1.0' });
+        rack = graph.insertVertex(parent, null, '', battX, battY, bw, bh, batteryStyle(pair));
+        configureRack(rack);
         tagRole(graph, rack, `battery_${idx}`);
     } else {
-        configureSourceDcAttributes(graph, rack, { name: battName, vm_pu: '1.0' });
+        configureRack(rack);
         tagRole(graph, rack, `battery_${idx}`);
-        graph.getModel().setStyle(rack, batteryStyle());
+        graph.getModel().setStyle(rack, batteryStyle(pair));
         placeCell(graph, rack, battX, battY, bw, bh);
     }
     if (battPmax > 0) {
@@ -757,25 +805,42 @@ function insertAuxLoad(graph, parent, bus, opts, role, x, y) {
 
 /**
  * Compute suggested ratings from POC P/Q and topology inputs.
+ *
+ * Each rating is what the worst corner case needs, estimated, with one 5 %
+ * design margin. The margins used to be stacked (x 1.12 on P, / 0.82 and
+ * x 1.30 on Q, / U, x 1.18, x 1.22): the default 5 MW plant got 4.6 MVA
+ * PCS units and string transformers that the study's worst case loaded to
+ * 64-66 %, and 3.22 MW battery racks it took to 86 %.
  */
+const BESS_SIZING_MARGIN = 1.05;
+const BESS_SIZING_LOSS_FRACTION = 0.02;   // collection and transformer losses, of P
+
 export function computeSuggestedRatings(params) {
     const p = Math.abs(Number(params.pocP_MW) || 0);
     const pf = Math.min(0.999999, Math.max(0.1, Math.abs(Number(params.powerFactor) || 0.95)));
     let q = Math.abs(Number(params.pocQ_Mvar) || 0);
     if (!(q > 0) && p > 0) q = p * Math.tan(Math.acos(pf));
     const n = Math.max(1, parseInt(params.numUnits, 10) || 1);
-    const aux = Number(params.auxP_MW) || 0;
+    const auxP = Math.abs(Number(params.auxP_MW) || 0);
+    const auxQ = Math.abs(Number(params.auxQ_Mvar) || 0);
     const umin = Math.min(1, Math.max(0.8, Math.abs(Number(params.umin_pu) || 0.95)));
-    // Charge at the POC is Pn + aux + losses. Envelope Q is clipped when
-    // transformer loading exceeds 100 %; at Umin that is S / (Sn·U). Plant X
-    // also consumes Q. Size PCS / trafos so the PF rectangle still fits at Umin.
-    const importP = p + aux + 0.05 * p;
-    const qAtPcs = q / 0.82;
-    const unitP = (importP * 1.12) / n;
-    const unitQ = (qAtPcs * 1.30) / n;
-    const uLv = Math.max(0.84, umin - 0.05);
-    const unitSn = (Math.hypot(unitP, unitQ) / uLv) * 1.18;
-    const plantMva = (Math.hypot(importP, qAtPcs) / umin) * 1.22;
+    const hvTrafo = params.hvTrafoEnabled !== false;
+    const vkString = (Number(params.stringVkPercent) > 0 ? Number(params.stringVkPercent) : 6) / 100;
+    const vkHv = (Number(params.hvVkPercent) > 0 ? Number(params.hvVkPercent) : 8) / 100;
+
+    // P the PCS units carry at full charge or discharge: the POC's plus the
+    // auxiliaries' plus the losses between.
+    const plantP = (p + auxP) * (1 + BESS_SIZING_LOSS_FRACTION);
+    // Q they carry: the POC's and the auxiliaries', plus what the string (and
+    // POC) transformers absorb at full load, vk x S on their own rating.
+    const qPoc = q + auxQ;
+    const sPoc = Math.hypot(plantP, qPoc);
+    const plantQ = qPoc + vkString * sPoc + (hvTrafo ? vkHv * sPoc : 0);
+    const unitP = plantP / n;
+    const unitQ = plantQ / n;
+    // A converter is current-limited: at Umin it delivers Umin x its rating.
+    const unitSn = Math.hypot(unitP, unitQ) / umin * BESS_SIZING_MARGIN;
+    const plantMva = Math.hypot(plantP, plantQ) / umin * BESS_SIZING_MARGIN;
     const threeW = params.stringTopology === 'three_winding';
     const pcsPerWinding = Number(params.pcsPerWinding) === 4 ? 4 : 2;
     const pcsPerSkid = threeW ? 2 * pcsPerWinding : 1;
@@ -784,7 +849,7 @@ export function computeSuggestedRatings(params) {
         hvTrafoSnMva: Math.ceil(plantMva * 10) / 10,
         stringTrafoSnMva: Math.ceil(stringTrafoSn * 10) / 10,
         storageSnMva: Math.ceil(unitSn * 10) / 10,
-        storagePMaxMw: Math.ceil(unitP * 100) / 100,
+        storagePMaxMw: Math.ceil(unitP * BESS_SIZING_MARGIN * 100) / 100,
         cableMaxIKa: Math.ceil((stringTrafoSn / (Math.sqrt(3) * (Number(params.mvVoltage_kV) || 33))) * 100) / 100,
         hvCableMaxIKa: Math.ceil((plantMva / (Math.sqrt(3) * (Number(params.hvVoltage_kV) || 132))) * 100) / 100,
         pcsPerSkid,
@@ -800,13 +865,63 @@ function ratingOr(value, fallback) {
     return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
+const DEFAULT_CENTER_X = 520;
+const DEFAULT_START_Y = 40;
+const CLEAR_GAP = 200;
+
+/** Union of the geometries of top-level vertices (absolute on the default layer). */
+function topLevelBounds(graph, cells) {
+    let box = null;
+    cells.forEach((cell) => {
+        const g = graph.getCellGeometry(cell);
+        if (!g || g.relative) return;
+        const b = { x1: g.x, y1: g.y, x2: g.x + g.width, y2: g.y + g.height };
+        box = box
+            ? { x1: Math.min(box.x1, b.x1), y1: Math.min(box.y1, b.y1), x2: Math.max(box.x2, b.x2), y2: Math.max(box.y2, b.y2) }
+            : b;
+    });
+    return box;
+}
+
+function topLevelVertices(graph) {
+    const model = graph.getModel();
+    return model.getChildren(graph.getDefaultParent())?.filter((c) => model.isVertex(c)) || [];
+}
+
 /**
+ * Build or update the plant. A new plant was always drawn at the same fixed
+ * spot, on top of whatever the page already held; it now goes to the right
+ * of that, and its origin is kept on the plant's External Grid so an update
+ * leaves it where it is.
+ *
  * @param {mxGraph} graph
  * @param {Object} params - wizard inputs
  * @returns {{ created: boolean, cellIds: Object }}
  */
 export function buildOrUpdateBessPlant(graph, params) {
     if (!graph) throw new Error('Graph not available');
+    const isNew = !findPlantCells(graph).extGrid;
+    const explicit = Number(params.layoutCenterX) || Number(params.layoutStartY);
+    if (!isNew || explicit) return buildPlant(graph, params);
+
+    const before = new Set(topLevelVertices(graph));
+    const result = buildPlant(graph, params);
+    const others = topLevelBounds(graph, [...before]);
+    const plant = topLevelBounds(graph, topLevelVertices(graph).filter((c) => !before.has(c)));
+    if (!others || !plant) return result;
+    const overlaps = plant.x1 < others.x2 && others.x1 < plant.x2 && plant.y1 < others.y2 && others.y1 < plant.y2;
+    if (!overlaps) return result;
+    const dx = others.x2 + CLEAR_GAP - plant.x1;
+    const dy = others.y1 - plant.y1;
+    buildPlant(graph, {
+        ...params,
+        layoutCenterX: (Number(params.layoutCenterX) || DEFAULT_CENTER_X) + dx,
+        layoutStartY: (Number(params.layoutStartY) || DEFAULT_START_Y) + dy,
+    });
+    return result;
+}
+
+function buildPlant(graph, params) {
     const parent = graph.getDefaultParent();
     const existing = findPlantCells(graph);
     const nUnits = Math.max(1, Math.min(20, parseInt(params.numUnits, 10) || 1));
@@ -827,8 +942,12 @@ export function buildOrUpdateBessPlant(graph, params) {
     const hvKv = Number(params.hvVoltage_kV) || 132;
     const mvKv = Number(params.mvVoltage_kV) || 33;
     const lvKv = Number(params.lvVoltage_kV) || 0.69;
-    const centerX = Number(params.layoutCenterX) || 520;
-    const y = Number(params.layoutStartY) || 40;
+    // As asked, else where this plant was put before, else the default spot.
+    const extCell = findPlantCells(graph).extGrid;
+    const centerX = Number(params.layoutCenterX)
+        || Number(extCell?.value?.getAttribute?.('bessLayoutCenterX')) || DEFAULT_CENTER_X;
+    const y = Number(params.layoutStartY)
+        || Number(extCell?.value?.getAttribute?.('bessLayoutStartY')) || DEFAULT_START_Y;
 
     graph.getModel().beginUpdate();
     try {
@@ -960,6 +1079,8 @@ export function buildOrUpdateBessPlant(graph, params) {
             graph.getModel().setStyle(extGrid, EXT_GRID_STYLE);
             placeCell(graph, extGrid, extX, extY);
         }
+        setCellAttr(graph, extGrid, 'bessLayoutCenterX', centerX);
+        setCellAttr(graph, extGrid, 'bessLayoutStartY', y);
         if (pocBus) {
             removeEdgesBetween(graph, extGrid, existing.mvBus);
             const extEdge = ensureEdge(graph, parent, extGrid, pocBus, edgeStyleDeviceToBus(extGrid, pocBus));
@@ -1104,22 +1225,28 @@ export function buildOrUpdateBessPlant(graph, params) {
         const placePcs = (bus, idx, offsetX) => {
             const storName = pcsUnitName(params, idx);
             const pcsOpts = storageNameplate(params, suggested, storName);
+            const pair = params.pcsPair === true;
             let storage = existing[`storage_${idx}`];
             if (!storage) {
-                storage = insertStorage(graph, parent, bus, pcsOpts, `storage_${idx}`, offsetX);
+                storage = insertStorage(graph, parent, bus, pcsOpts, `storage_${idx}`, offsetX, pair);
             } else {
-                configureStorageAttributes(graph, storage, {
-                    ...pcsOpts,
-                    sn_mva: String(pcsOpts.sn_mva),
-                    max_e_mwh: String(pcsOpts.max_e_mwh),
-                });
-                if (pcsOpts.battery_dc_pmax_mw) {
+                if (pair) {
+                    configurePairPcs(graph, storage, pcsOpts);
+                    setCellAttr(graph, storage, 'max_e_mwh', pcsOpts.max_e_mwh ?? 0);
+                } else {
+                    configureStorageAttributes(graph, storage, {
+                        ...pcsOpts,
+                        sn_mva: String(pcsOpts.sn_mva),
+                        max_e_mwh: String(pcsOpts.max_e_mwh),
+                    });
+                }
+                if (pcsOpts.battery_dc_pmax_mw && !pair) {
                     setCellAttr(graph, storage, 'battery_dc_pmax_mw', pcsOpts.battery_dc_pmax_mw);
                 }
                 tagRole(graph, storage, `storage_${idx}`);
                 const [sw, sh] = pcsSymbolSize();
                 const bg = graph.getCellGeometry(bus);
-                graph.getModel().setStyle(storage, pcsStyle());
+                graph.getModel().setStyle(storage, pcsStyle(pair));
                 placeCell(graph, storage, bg.x + bg.width / 2 - sw / 2 + offsetX, bg.y + bg.height + COMP_GAP, sw, sh);
                 const stEdge = ensureEdge(graph, parent, storage, bus, edgeStyleDeviceToBus(storage, bus));
                 nudgeResultChild(graph, stEdge, BOX.storage);

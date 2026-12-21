@@ -1,6 +1,5 @@
 // DgInterconnectionDialog.js - OpenDSS DG interconnection screening parameters
 import { Dialog } from '../Dialog.js';
-import { ensureSubscriptionFunctions } from '../ensureSubscriptionFunctions.js';
 
 function _cellLabel(cell, fallback) {
     try {
@@ -24,6 +23,11 @@ export class DgInterconnectionDialog extends Dialog {
 
         const buses = [];
         const ders = [];
+        // Each DER's bus: the screening resizes a DER where it is connected,
+        // so that bus is its point of coupling. The POC defaulted to the first
+        // bus - the 110 kV busbar for a CHP plant on 20 kV busbar 2.
+        this._derBus = {};
+        const idOf = (cell) => (cell.mxObjectId ? cell.mxObjectId.replace('#', '_') : cell.id);
         try {
             const model = this.graph.getModel();
             const parent = this.graph.getDefaultParent();
@@ -31,13 +35,21 @@ export class DgInterconnectionDialog extends Dialog {
             cells.forEach((cell) => {
                 if (!cell || cell.isEdge?.()) return;
                 const shape = _shapeOf(cell);
-                const id = cell.mxObjectId || cell.id;
+                // The payload names elements mxCell_N; the backend finds the DER by that name.
+                const id = cell.mxObjectId ? cell.mxObjectId.replace('#', '_') : cell.id;
                 const label = _cellLabel(cell, id);
                 if (shape === 'Bus' || shape === 'Busbar') {
                     buses.push({ value: String(id), label: `${label} (${id})` });
                 }
-                if (shape === 'PVSystem' || shape === 'Storage' || shape === 'Generator' || shape === 'Static Generator') {
-                    ders.push({ value: String(id), label: `${shape}: ${label}`, derType: shape === 'Static Generator' ? 'Generator' : shape });
+                // Wind turbines too: a static generator to the backend, and left out.
+                if (['PVSystem', 'Storage', 'Generator', 'Static Generator', 'Wind Turbine'].includes(shape)) {
+                    ders.push({ value: String(id), label: `${shape}: ${label}`,
+                        derType: shape === 'Static Generator' || shape === 'Wind Turbine' ? 'Generator' : shape });
+                    const edges = model.getEdges ? model.getEdges(cell) : (cell.edges || []);
+                    (edges || []).forEach((edge) => {
+                        const other = edge.source === cell ? edge.target : edge.source;
+                        if (other && _shapeOf(other) === 'Bus' && !this._derBus[String(id)]) this._derBus[String(id)] = String(idOf(other));
+                    });
                 }
             });
         } catch (e) {
@@ -45,6 +57,8 @@ export class DgInterconnectionDialog extends Dialog {
         }
 
         this._derMeta = Object.fromEntries(ders.map((d) => [d.value, d.derType]));
+        const firstBus = ders.length ? this._derBus[ders[0].value] : null;
+        buses.forEach((b) => { if (b.value === firstBus) b.default = true; });
 
         this.parameters = [
             {
@@ -89,7 +103,7 @@ export class DgInterconnectionDialog extends Dialog {
             },
             {
                 id: 'maxLoadingPercent',
-                label: 'Max line loading (%)',
+                label: 'Max line / transformer loading (%)',
                 type: 'number',
                 value: '100',
                 step: '1'
@@ -127,24 +141,20 @@ export class DgInterconnectionDialog extends Dialog {
 
     getDescription() {
         return '<strong>DG Interconnection Screening (OpenDSS)</strong><br>' +
-            'Screens a proposed DER at a POC for voltage band, thermal loading, and reverse power. ' +
+            'Screens a DER, resized to the proposed kW where it is connected (its POC), for voltage band, line and transformer loading, and reverse power. ' +
             'Optionally compares Volt-VAR InvControl mitigation and estimates hosting capacity by binary search. ' +
             'Related: BESS sizing (pandapower) and Grid Code Compliance (P-Q).';
     }
 
-    async checkSubscriptionStatus() {
-        try {
-            await ensureSubscriptionFunctions();
-            if (typeof window.checkSubscriptionStatus === 'function') {
-                return await window.checkSubscriptionStatus();
-            }
-            if (window.SubscriptionManager?.checkSubscriptionStatus) {
-                return await window.SubscriptionManager.checkSubscriptionStatus();
-            }
-        } catch (e) {
-            console.warn('DgInterconnectionDialog subscription check failed', e);
-        }
-        return true;
+    /**
+     * Values keyed by parameter id. The base dialog returns them as an array,
+     * so values.derId was always undefined and every run stopped at
+     * "Please select a DER element".
+     */
+    getFormValues() {
+        const list = super.getFormValues();
+        const ids = this.parameters.filter((p) => p.type !== 'section').map((p) => p.id);
+        return Object.fromEntries(ids.map((id, i) => [id, list[i]]));
     }
 
     show(callback) {
@@ -153,27 +163,23 @@ export class DgInterconnectionDialog extends Dialog {
                 callback?.(null);
                 return;
             }
-            try {
-                const hasSubscription = await this.checkSubscriptionStatus();
-                if (!hasSubscription) {
-                    if (this.modalOverlay?.parentNode) {
-                        document.body.removeChild(this.modalOverlay);
-                    }
-                    if (window.showSubscriptionModal) {
-                        window.showSubscriptionModal();
-                    } else {
-                        alert('A subscription is required to use DG Interconnection Screening.');
-                    }
-                    return;
-                }
-            } catch (e) {
-                console.warn('Subscription check error', e);
-            }
 
             const derId = values.derId;
             values.derType = this._derMeta[derId] || 'PVSystem';
             callback?.(values);
         }, this.parameters);
+        // The POC follows the DER chosen.
+        const derSelect = document.getElementById('derId');
+        const pocSelect = document.getElementById('pocBusId');
+        if (derSelect && pocSelect) {
+            derSelect.addEventListener('change', () => {
+                const bus = this._derBus[derSelect.value];
+                if (bus) {
+                    pocSelect.value = bus;
+                    pocSelect.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            });
+        }
     }
 }
 

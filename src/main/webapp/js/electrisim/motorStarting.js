@@ -282,6 +282,10 @@ window.motorStartingPandaPower = function (a, b, c) {
                 t_end: values.t_end || '5',
                 frequency: values.frequency || '50',
                 sn_mva: values.sn_mva || '100',
+                thermal_check: values.thermal_check || 'short_time',
+                trafo_tau_min: values.trafo_tau_min || '0',
+                line_tau_min: values.line_tau_min || '10',
+                source_model: values.source_model || 'behind_impedance',
                 user_email: getUserEmail()
             };
 

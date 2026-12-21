@@ -1,8 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -44 50 64" width="50" height="64">
-  <g>
-    <line x1="0" y1="-46" x2="0" y2="-12" stroke="#1a1a2e" stroke-width="2" stroke-linecap="butt"/>
-    <polygon points="0,16 -18,-12 18,-12" fill="none" stroke="#1a1a2e" stroke-width="2" stroke-linejoin="round"/>
-    <line x1="0" y1="-12" x2="-7" y2="16" stroke="#1a1a2e" stroke-width="1.5" stroke-dasharray="4,3" stroke-linecap="round"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-25 -44 50 64">
+<g fill="none" stroke="#1a1a2e" stroke-width="3.23" stroke-linecap="butt" stroke-linejoin="round">
+<line x1="0" y1="-46" x2="0" y2="-10"/><polygon points="-13.0,-10 13.0,-10 0,14"/><polygon points="-13.0,-10 0,-10 0,14" fill="#1a1a2e" stroke="none"/>
+</g>
 </svg>
