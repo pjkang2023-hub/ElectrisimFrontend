@@ -49,7 +49,8 @@ const CSS = `
 .sldv-svg{position:absolute;inset:0;width:100%;height:100%;outline:none;touch-action:none;user-select:none;cursor:default}
 .sldv-svg .hit{fill:transparent;stroke:transparent;stroke-width:8;pointer-events:all}
 .sldv-svg .sldv-wire .hit{fill:none;stroke-width:9;pointer-events:stroke}
-.sldv-svg .sldv-wire .ink{fill:none;stroke-linejoin:round;stroke-linecap:square;pointer-events:none;vector-effect:non-scaling-stroke}
+/* wires drawn at the symbols' own line weight (3 units), never under 1.2 screen pixels (--wire, set on zoom) */
+.sldv-svg .sldv-wire .ink{fill:none;stroke-linejoin:round;stroke-linecap:round;pointer-events:none;stroke-width:var(--wire,3px)}
 .sldv-svg line.bus{stroke-width:4;stroke-linecap:butt;pointer-events:none}
 .sldv-svg .sym{pointer-events:none}
 .sldv-svg .box{display:none;fill:#fff;stroke:#57606a;stroke-width:1}
@@ -114,6 +115,9 @@ const CSS = `
 .sldv-checklist .dot{flex:none;width:8px;height:8px;border-radius:4px;margin-top:4px;background:#bf8700}
 .sldv-checklist .dot.error{background:#cf222e}
 .sldv-checklist .empty{padding:10px 8px;color:#1a7f37}
+.sldv-checklist header .fix-all{margin-left:auto;margin-right:6px;height:20px;padding:0 8px;border:1px solid #1a7f37;border-radius:4px;background:#1f883d;color:#fff;font:inherit;font-size:11px;font-weight:600;cursor:pointer}
+.sldv-checklist .row .fix{margin-left:auto;flex:none;height:20px;padding:0 8px;border:1px solid #d0d7de;border-radius:4px;background:#f6f8fa;font:inherit;font-size:11px;cursor:pointer}
+.sldv-checklist .row .fix:hover{background:#eaeef2}
 .sldv-svg .guide{stroke:#e5534b;stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;pointer-events:none}
 .sldv-menu{position:absolute;z-index:20;background:#fff;border:1px solid #d0d7de;border-radius:6px;box-shadow:0 6px 18px rgba(31,35,40,.15);padding:4px;display:none;font-size:12px}
 .sldv-menu.show{display:block}
@@ -223,9 +227,13 @@ function setupChecks(pane, view, ui) {
     function redrawMarkers() { if (mod) mod.drawCheckMarkers(view, issues, view.checkLayer); }
     function renderList() {
         const err = issues.filter((i) => i.level === 'error').length;
-        const head = `<header>Checks<span>${issues.length ? `${err} error${err === 1 ? '' : 's'}, ${issues.length - err} warning${issues.length - err === 1 ? '' : 's'}` : 'none'}</span><button title="Close">✕</button></header>`;
+        const fixable = issues.filter((i) => i.fix).length;
+        const head = `<header>Checks<span>${issues.length ? `${err} error${err === 1 ? '' : 's'}, ${issues.length - err} warning${issues.length - err === 1 ? '' : 's'}` : 'none'}</span>`
+            + (fixable > 1 ? `<button class="fix-all" title="Fix all ${fixable} (one undo step)">Spread all</button>` : '')
+            + `<button class="close" title="Close">✕</button></header>`;
         list.innerHTML = head + (issues.length
-            ? issues.map((it, i) => `<div class="row${i === current ? ' on' : ''}" data-i="${i}"><span class="dot ${it.level}"></span><span>${escHtml(it.text)}</span></div>`).join('')
+            ? issues.map((it, i) => `<div class="row${i === current ? ' on' : ''}" data-i="${i}"><span class="dot ${it.level}"></span><span>${escHtml(it.text)}</span>`
+                + (it.fix ? `<button class="fix" data-fix="${i}" title="Fix it (one undo step)">${escHtml(it.fix.label)}</button>` : '') + '</div>').join('')
             : '<div class="empty">No connectivity problems found.</div>');
     }
     function show(i) {
@@ -244,7 +252,29 @@ function setupChecks(pane, view, ui) {
         if (listOn) renderList();
     }
     list.addEventListener('click', (ev) => {
-        if (ev.target.closest('header button')) { toggleList(false); return; }
+        if (ev.target.closest('header button.fix-all')) {
+            // every fix in one undo step; each looks at the diagram again before it moves anything
+            const model = ui.editor.graph.getModel();
+            let failed = 0;
+            model.beginUpdate();
+            try { for (const it of issues) if (it.fix && it.fix.run(view) === false) failed++; } finally { model.endUpdate(); }
+            list.querySelectorAll('button.fix, button.fix-all').forEach((b) => { b.disabled = true; });
+            if (!timer) timer = setTimeout(run, 300);
+            if (failed) setTimeout(() => { pane.status.textContent = `${failed} could not move: no free spot on the bus (make it longer, then try again)`; }, 400);
+            return;
+        }
+        if (ev.target.closest('header button.close')) { toggleList(false); return; }
+        const fb = ev.target.closest('button.fix');
+        if (fb) {
+            const it = issues[+fb.getAttribute('data-fix')];
+            if (it && it.fix) {
+                const ok = it.fix.run(view) !== false;
+                list.querySelectorAll('button.fix').forEach((b) => { b.disabled = true; });   // until the list is checked again
+                if (!timer) timer = setTimeout(run, 300);
+                if (!ok) setTimeout(() => { pane.status.textContent = 'No free spot on the bus for it: make the bus longer, then try again'; }, 400);
+            }
+            return;
+        }
         const row = ev.target.closest('.row');
         if (row) show(+row.getAttribute('data-i'));
     });

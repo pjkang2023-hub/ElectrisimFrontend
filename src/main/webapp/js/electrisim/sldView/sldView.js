@@ -12,6 +12,7 @@
 import { PrimaryDiagramSource } from './diagramSource.js';
 import { IEC_SYMBOLS } from '../sldStyle.js';
 import { portsFor, portPoint, busPort, busPortInLine, checkConnection } from './ports.js';
+import { placeTexts } from './declutter.js';
 import { createElement, connectEnds, runAction, pasteAt, deleteSelection } from './authoring.js';
 import { routeMode, autoWiresOf, wiresForRouteCommand, routeWires, dragSegment, storeRoute } from './router.js';
 import { guideSession, snapToGuides, flipSelection, alignSelection, distributeSelection } from './editTools.js';
@@ -23,6 +24,7 @@ const PORT_SNAP = 14;      // how near (screen pixels) the pointer must come to 
 const SVG = 'http://www.w3.org/2000/svg';
 const TILE = 1000;
 const GRID = 10;
+export const WIRE_W = 3;     // wire line weight, diagram units: the symbols' own (they draw at 2.6-3.6)
 const GUIDE_PX = 6;          // screen pixels within which a drag lines up with a guide
 
 /**
@@ -38,6 +40,8 @@ function followEnd(points, sourceEnd, dx, dy, endPt) {
     else if (Math.abs(endPt.y - p.y) < 0.5) p.y += dy;   // horizontal: p follows up or down
     return pts;
 }
+const MAX_DECLUTTER = 600;  // result boxes: above this many they stay where the canvas has them
+
 const LOD_TEXT = 0.35;    // below this zoom: no labels, no result tags
 const LOD_SYMBOL = 0.12;  // below this zoom: symbols drawn as plain boxes
 
@@ -340,6 +344,7 @@ export class SldView {
         for (const item of this.source.items()) this.place(item);
         this.lastBuildMs = performance.now() - t0;
         this.applyTransform();
+        this.declutter();
         this.selectionChanged();
     }
 
@@ -353,7 +358,60 @@ export class SldView {
             if (item) this.place(item);
         }
         this.cull();
+        this.declutter();
         this.selectionChanged();
+    }
+
+    /**
+     * Keep result boxes clear of symbols, names, wires and each other (SLD plan phase 4): each box is shown
+     * moved as little as it can be (no leader lines: user, 21 Dec 2026); the model keeps the boxes where
+     * they are. Skipped on diagrams with very many boxes (it would slow every edit).
+     */
+    declutter() {
+        this.tagShift = new Map();
+        const tags = this.root.querySelectorAll('.sldv-wires .tag, .sldv-elements .tag');
+        if (!tags.length || tags.length > MAX_DECLUTTER) return;
+        const obstacles = [], segments = [], items = [];
+        for (const n of this.nodes.values()) {
+            const it = n.item;
+            if (it.type === 'Result') continue;
+            if (it.kind === 'wire') {
+                const P = it.points || [];
+                for (let i = 1; i < P.length; i++) segments.push([P[i - 1], P[i]]);
+            } else if (!BUS_TYPES.has(it.type)) obstacles.push(n.box);
+            else obstacles.push({ x: it.x, y: it.y + it.h / 2 - 3, w: it.w, h: 6 });   // the bar itself
+        }
+        // names, from their attributes (a culled tile has no layout to measure)
+        for (const t of this.root.querySelectorAll('text.lbl')) {
+            const spans = t.querySelectorAll('tspan');
+            const len = Math.max(0, ...[...spans].map((sp) => sp.textContent.length));
+            if (!len) continue;
+            const x = parseFloat(t.getAttribute('x')), y = parseFloat(t.getAttribute('y'));
+            const w = len * 9 * 0.56;
+            obstacles.push({ x: x - w / 2, y: y - 9, w, h: spans.length * 10 + 2 });   // names are centred
+        }
+        for (const g of tags) {
+            g.removeAttribute('transform');
+            const r = g.querySelector('rect');
+            if (!r) continue;
+            const x = parseFloat(r.getAttribute('x')), y = parseFloat(r.getAttribute('y'));
+            const w = parseFloat(r.getAttribute('width')), h = parseFloat(r.getAttribute('height'));
+            const host = g.closest('.sldv-item');
+            const n = host && this.nodes.get(host.getAttribute('data-id'));
+            let ownerBox = null, poly = null;
+            if (n && n.item.type === 'Result') poly = n.item.kind === 'wire' && n.item.points && n.item.points.length > 1 ? n.item.points : null;
+            else if (n && n.item.kind === 'wire') poly = n.item.points;
+            else if (n) ownerBox = n.box;
+            items.push({ kind: 'tag', g, id: n && n.item.id, result: !!(n && n.item.type === 'Result'), x0: x, y0: y, w, h, ownerBox, poly });
+        }
+        const b = this.contentBox();
+        placeTexts(items, obstacles, segments, { x: b.x - 400, y: b.y - 400, w: b.w + 800, h: b.h + 800 }, 4);
+        for (const it of items) {
+            const dx = it.x - it.x0, dy = it.y - it.y0;
+            if (Math.abs(dx) + Math.abs(dy) < 0.5) continue;
+            it.g.setAttribute('transform', `translate(${f1(dx)} ${f1(dy)})`);
+            if (it.result && it.id) this.tagShift.set(it.id, { dx, dy });
+        }
     }
 
     topLevel(cell) {
@@ -402,6 +460,8 @@ export class SldView {
 
     applyTransform() {
         this.root.setAttribute('transform', `translate(${f1(this.tx)} ${f1(this.ty)}) scale(${this.scale})`);
+        // wires keep the symbols' line weight (WIRE_W units) but stay visible when zoomed far out
+        this.svg.style.setProperty('--wire', f1(Math.max(WIRE_W, 1.2 / this.scale)) + 'px');
         this.svg.classList.toggle('lod-text', this.scale < LOD_TEXT);
         this.svg.classList.toggle('lod-symbol', this.scale < LOD_SYMBOL);
         clearTimeout(this._cullTimer);
@@ -491,7 +551,8 @@ export class SldView {
                 const d = 'M' + n.item.points.map((p) => f1(p.x) + ' ' + f1(p.y)).join('L');
                 html += `<path class="sel-wire" d="${d}"/>`;
             } else {
-                const it = n.item;
+                const sh = (this.tagShift && this.tagShift.get(id)) || { dx: 0, dy: 0 };
+                const it = sh.dx || sh.dy ? { ...n.item, x: n.item.x + sh.dx, y: n.item.y + sh.dy } : n.item;
                 html += `<rect class="sel-box" x="${f1(it.x - 4)}" y="${f1(it.y - 4)}" width="${f1(it.w + 8)}" height="${f1(it.h + 8)}"`
                     + (it.rot ? ` transform="rotate(${it.rot} ${f1(it.x + it.w / 2)} ${f1(it.y + it.h / 2)})"` : '') + '/>';
                 if (this.selected.size === 1 && BUS_TYPES.has(it.type) && !it.rot) {

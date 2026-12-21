@@ -9,6 +9,12 @@
  * one undo step.
  */
 
+import { CONTROLS } from './annot.js';
+import { WIRE_W } from './sldView.js';
+import { placeTexts } from './declutter.js';
+
+const CONTROL_TYPES = new Set(Object.keys(CONTROLS));
+
 export const SHEETS = { A4: [297, 210], A3: [420, 297], A2: [594, 420], A1: [841, 594], A0: [1189, 841] };
 
 /** Title block fields: key on the root cell, label, default. */
@@ -70,13 +76,34 @@ function viewCss() {
         if (!/\.sldv-svg\s+(?!\{)/.test(t)) continue;     // descendant rules only, not the live view's own box
         if (/\.(sel-|rubber|band|port|handle|guide|hit\b)|\.lod-|\.moving|\.armed/.test(t)) continue;
         // scoped to the sheet, so the sheet's rules never reach the live view and the view's never the sheet
-        out.push(t.replace(/\.sldv-svg(?=[\s,{])/g, '.sldv-sheet').replace(/cursor:[^;]+;?/g, ''));
+        out.push(t.replace(/\.sldv-svg(?=[\s,{])/g, '.sldv-sheet').replace(/cursor:[^;]+;?/g, '').replace(/vector-effect:[^;}]+;?/g, ''));
     }
     return out.join('\n') + '\n.sldv-sheet .hit{fill:none;stroke:none}';
 }
 
-/** The diagram as SVG markup in diagram units, with its bounds. */
-export function drawingMarkup(view, { results = true, flow = true } = {}) {
+/** Paper sizes of the drawing, in millimetres: what a reader needs whatever the drawing's scale. */
+export const PAPER = {
+    text: 2.0,        // element names (≈ 5.7 pt)
+    tag: 1.6,         // result boxes (≈ 4.5 pt)
+    bus: 0.6,         // busbars: the heaviest line
+    line: 0.25,       // lines, connections and symbols: one weight, so a switch matches its line
+};
+
+/** The lines of a result box worth printing: the head and the key values (all of them for 'full'). */
+export function resultLines(text, mode) {
+    const lines = String(text || '').split('\n').map((l) => l.trim()).filter(Boolean);
+    if (!lines.length || /^click simulate to generate results/i.test(lines[0])) return [];
+    if (mode === 'full') return lines;
+    const key = lines.slice(1).filter((l) => /^(U\[pu\]|U\[deg\]|Loading|P flow|P\[MW\]|Q\[MVar\]|I\[kA\]|ikss|Ik|Sk)/i.test(l));
+    return [lines[0], ...(key.length ? key : lines.slice(1, 3))].slice(0, 4);
+}
+
+/**
+ * The diagram as SVG markup in diagram units, with its bounds, and the texts taken out of it to be set at
+ * paper size: { body, defs, box, texts: [{ kind: 'label'|'tag', lines, ax, ay, w?, h?, centred, top }] }.
+ * ax, ay: where the text sat in the view (its centre for tags, its top-centre for labels), diagram units.
+ */
+export function drawingMarkup(view, { results = 'key', flow = true } = {}) {
     const keep = [view.heatLayer, view.wireLayer, view.flowLayer, view.elementLayer];
     const parts = [];
     for (const layer of keep) {
@@ -85,18 +112,57 @@ export function drawingMarkup(view, { results = true, flow = true } = {}) {
         const c = layer.cloneNode(true);
         c.querySelectorAll('[style]').forEach((el) => { el.style.display = ''; if (!el.getAttribute('style')) el.removeAttribute('style'); });
         c.querySelectorAll('animateMotion,animate,animateTransform,mpath').forEach((el) => el.remove());
-        if (!results) c.querySelectorAll('.tag,.result').forEach((el) => el.remove());
+        // names and result boxes are set again at paper size, clear of each other
+        c.querySelectorAll('.tag, .tag-leader, text.lbl:not(.free)').forEach((el) => el.remove());
         c.querySelectorAll('.sel,.selected').forEach((el) => el.classList.remove('sel', 'selected'));
         parts.push(c.outerHTML);
     }
     const defs = [...view.svg.querySelectorAll('defs > symbol, defs > marker, defs > linearGradient, defs > radialGradient')]
         .map((el) => el.outerHTML).join('');
-    return { body: parts.join(''), defs, box: view.contentBox() };
+
+    const texts = [], shapes = [], wires = [];
+    const tagAt = (c, centred, owner, poly) => {
+        const lines = resultLines(c.text, results);
+        if (!lines.length) return;
+        // the centre of the box as the view draws it
+        const fs = Math.max(5, parseFloat((c.style || {}).fontSize) || 7);
+        const all = String(c.text).split('\n').filter((l) => l !== '');
+        const w = Math.max(...all.map((l) => l.length)) * fs * 0.58 + 6, h = all.length * fs * 1.3 + 4;
+        texts.push({ kind: 'tag', lines, ax: centred ? c.x : c.x + w / 2, ay: centred ? c.y : c.y + h / 2, owner, poly });
+    };
+    for (const n of view.nodes.values()) {
+        const it = n.item;
+        if (it.type === 'Result') {
+            if (results !== 'off') tagAt(it.kind === 'wire' ? { text: it.resultText, x: it.labelAt.x, y: it.labelAt.y, style: it.style }
+                : { text: it.resultText, x: it.x, y: it.y, style: it.style }, it.kind === 'wire', null,
+                it.kind === 'wire' && it.points && it.points.length > 1 ? it.points : null);
+            continue;
+        }
+        if (it.kind === 'wire') {
+            if (it.points && it.points.length > 1) wires.push(it.points);
+        } else if (n.box) {
+            shapes.push(n.box);
+        }
+        for (const c of it.children || []) {
+            if (!c.visible || !c.text || c.kind === 'fault') continue;
+            if (c.kind === 'result') { if (results !== 'off') tagAt(c, false, n.box); continue; }
+            if (c.kind !== 'label' || CONTROL_TYPES.has(it.type)) continue;
+            const top = it.kind === 'wire' ? c.y - 6 : c.y + (c.h ? c.h / 2 - 6 : -2);
+            texts.push({ kind: 'label', lines: c.text.split('\n'), ax: it.kind === 'wire' ? c.x : c.x + (c.w || 0) / 2, ay: top, owner: it.kind === 'wire' ? null : n.box });
+        }
+    }
+    return { body: parts.join(''), defs, box: view.contentBox(), texts, shapes, wires };
+}
+
+/** Symbol definitions with every stroke width multiplied by f (to print at the wires' weight). */
+function scaleStrokes(defs, f) {
+    return defs.replace(/stroke-width="([\d.]+)"/g, (m, v) => `stroke-width="${r2(parseFloat(v) * f)}"`)
+        .replace(/stroke-width:\s*([\d.]+)/g, (m, v) => `stroke-width:${r2(parseFloat(v) * f)}`);
 }
 
 /**
  * The whole sheet as a standalone SVG string (millimetre units).
- * opts: { size: 'A3', orient: 'landscape'|'portrait', tb, results, flow }
+ * opts: { size: 'A3', orient: 'landscape'|'portrait', tb, results: 'key'|'full'|'off', flow }
  */
 export function sheetSvg(view, opts) {
     const [a, b] = SHEETS[opts.size] || SHEETS.A3;
@@ -106,11 +172,44 @@ export function sheetSvg(view, opts) {
     const tbW = Math.min(180, fw * 0.6), rowH = 7, tbH = rowH * 5;
     const tbx = fx + fw - tbW, tby = fy + fh - tbH;
     const tb = opts.tb || {};
-    const d = drawingMarkup(view, opts);
+    const results = opts.results === true ? 'key' : opts.results === false ? 'off' : (opts.results || 'key');
+    const d = drawingMarkup(view, { ...opts, results });
     // drawing area: inside the frame, above the title block band
     const ax = fx + 5, ay = fy + 5, aw = fw - 10, ah = fh - tbH - 10;
     const k = Math.min(aw / Math.max(d.box.w, 1), ah / Math.max(d.box.h, 1));
     const ox = ax + (aw - d.box.w * k) / 2 - d.box.x * k, oy = ay + (ah - d.box.h * k) / 2 - d.box.y * k;
+    const P = (x, y) => ({ x: ox + x * k, y: oy + y * k });
+    const R = (bx) => ({ x: ox + bx.x * k, y: oy + bx.y * k, w: bx.w * k, h: bx.h * k });
+
+    // texts at paper size, kept clear of symbols, wires and each other
+    const obstacles = d.shapes.map(R);
+    obstacles.push({ x: tbx, y: tby, w: tbW, h: tbH });   // the title block
+    const segments = [];
+    for (const pts of d.wires) for (let i = 1; i < pts.length; i++) segments.push([P(pts[i - 1].x, pts[i - 1].y), P(pts[i].x, pts[i].y)]);
+    const items = d.texts.map((t) => {
+        const fs = t.kind === 'tag' ? PAPER.tag : PAPER.text;
+        const lh = fs * 1.25;
+        const w = Math.max(...t.lines.map((l) => l.length)) * fs * 0.56 + (t.kind === 'tag' ? 1.6 : 0.4);
+        const h = t.lines.length * lh + (t.kind === 'tag' ? 1 : 0.2);
+        const p = P(t.ax, t.ay);
+        const owner = t.owner ? obstacles[d.shapes.indexOf(t.owner)] : null;
+        const poly = t.poly ? t.poly.map((q) => P(q.x, q.y)) : null;
+        return { ...t, fs, lh, w, h, px: p.x, py: p.y, x0: p.x - w / 2, y0: t.kind === 'tag' ? p.y - h / 2 : p.y, ownerBox: owner, polyP: poly };
+    });
+    placeTexts(items, obstacles, segments, { x: ax - 3, y: ay - 3, w: aw + 6, h: ah + tbH + 6 });
+    let textSvg = '';
+    for (const it of items) {
+        const cx = it.x + it.w / 2;
+                if (it.kind === 'tag') {
+            textSvg += `<g class="ptag"><rect x="${r2(it.x)}" y="${r2(it.y)}" width="${r2(it.w)}" height="${r2(it.h)}" rx="0.4"/>`
+                + `<text x="${r2(it.x + 0.8)}" y="${r2(it.y + 0.5 + it.fs)}" font-size="${it.fs}">`
+                + it.lines.map((l, i) => `<tspan x="${r2(it.x + 0.8)}" dy="${i ? r2(it.lh) : 0}"${i ? '' : ' class="head"'}>${esc(l)}</tspan>`).join('')
+                + '</text></g>';
+        } else {
+            textSvg += `<text class="plbl" x="${r2(cx)}" y="${r2(it.y + it.fs * 0.85)}" font-size="${it.fs}">`
+                + it.lines.map((l, i) => `<tspan x="${r2(cx)}" dy="${i ? r2(it.lh) : 0}">${esc(l)}</tspan>`).join('') + '</text>';
+        }
+    }
 
     const t = (x, y, s, text, extra = '') => `<text x="${r2(x)}" y="${r2(y)}" font-size="${s}"${extra}>${esc(text)}</text>`;
     const cell = (x, y, w, label, value, big) => `<rect x="${r2(x)}" y="${r2(y)}" width="${r2(w)}" height="${rowH}"/>`
@@ -125,15 +224,25 @@ export function sheetSvg(view, opts) {
         + cell(tbx, tby + 4 * rowH, c4, 'Date', tb.sldTbDate) + cell(tbx + c4, tby + 4 * rowH, c4, 'Drawn', tb.sldTbDrawn)
         + cell(tbx + 2 * c4, tby + 4 * rowH, c4, 'Checked', tb.sldTbChecked) + cell(tbx + 3 * c4, tby + 4 * rowH, c4, 'Made with', 'Electrisim')
         + '</g>';
+    // Line weights in millimetres on paper (the view's are screen pixels, whatever the zoom).
+    // Wires and symbols share one weight (as in the view), thickened together when it would print too thin.
+    const f = Math.max(1, PAPER.line / (WIRE_W * k));
     const style = `<style>${viewCss()}
+.sldv-sheet .sldv-wire .ink{stroke-width:${r2(WIRE_W * f)}px}
+.sldv-sheet line.bus{stroke-width:${r2(Math.max(4 * f, PAPER.bus / k))}px}
+.sldv-sheet .ptag rect{fill:#fff;stroke:#8c959f;stroke-width:0.1}
+.sldv-sheet .ptag text,.sldv-sheet .plbl{fill:#1f2328;font-family:Arial,Helvetica,sans-serif}
+.sldv-sheet .ptag .head{font-weight:700}
+.sldv-sheet .plbl{text-anchor:middle}
 .tb text{stroke:none;fill:#1f2328;font-family:Arial,Helvetica,sans-serif}
 .tb .tb-l{fill:#57606a}</style>`;
     return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" class="sldv-sheet"`
-        + ` width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}">${style}<defs>${d.defs}</defs>`
+        + ` width="${W}mm" height="${H}mm" viewBox="0 0 ${W} ${H}">${style}<defs>${f > 1 ? scaleStrokes(d.defs, f) : d.defs}</defs>`
         + `<rect width="${W}" height="${H}" fill="#fff"/>`
         + `<rect x="${m}" y="${m}" width="${W - 2 * m}" height="${H - 2 * m}" fill="none" stroke="#1f2328" stroke-width="0.25"/>`
         + `<rect x="${r2(fx)}" y="${r2(fy)}" width="${r2(fw)}" height="${r2(fh)}" fill="none" stroke="#1f2328" stroke-width="0.6"/>`
         + `<g class="sldv-root" transform="translate(${r2(ox)} ${r2(oy)}) scale(${Math.round(k * 100000) / 100000})">${d.body}</g>`
+        + `<g class="ptexts">${textSvg}</g>`
         + block + '</svg>';
 }
 
@@ -182,7 +291,7 @@ export function openSheetDialog(view, ui) {
 <div class="bd"><div class="form">
  <label>Sheet <select data-k="size">${Object.keys(SHEETS).map((s) => `<option${s === size ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
  <label>Orientation <select data-k="orient"><option value="landscape"${orient === 'landscape' ? ' selected' : ''}>Landscape</option><option value="portrait"${orient === 'portrait' ? ' selected' : ''}>Portrait</option></select></label>
- <label class="ck"><input type="checkbox" data-k="results" checked> Result boxes</label>
+ <label>Result boxes <select data-k="results"><option value="key" selected>Key values</option><option value="full">All values</option><option value="off">None</option></select></label>
  <label class="ck"><input type="checkbox" data-k="flow" checked> Flow arrows and colours</label>
  <div class="tbh">Title block <small>saved with the diagram</small></div>
  ${FIELDS.map(([k, l]) => `<label>${esc(l)} <input data-f="${k}" value="${esc(tb[k])}"></label>`).join('')}
@@ -193,7 +302,7 @@ export function openSheetDialog(view, ui) {
     const pv = wrap.querySelector('.pv');
     const opts = () => ({
         size, orient,
-        results: wrap.querySelector('[data-k="results"]').checked,
+        results: wrap.querySelector('[data-k="results"]').value,
         flow: wrap.querySelector('[data-k="flow"]').checked,
         tb: Object.fromEntries(FIELDS.map(([k]) => [k, wrap.querySelector(`[data-f="${k}"]`).value])),
     });

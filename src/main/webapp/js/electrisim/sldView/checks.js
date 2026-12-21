@@ -3,7 +3,13 @@
  * without a slack in its island, voltage mismatch on a line between buses of different vn_kv).
  *
  * runChecks(view) reads the shared model and returns the problems; drawCheckMarkers(view, issues)
- * puts a marker on each element concerned. Nothing here edits the model.
+ * puts a marker on each element concerned. Nothing here edits the model, except an issue's fix(view),
+ * run only when the user presses its Fix button (one undo step).
+ *
+ * Drawing check (user's choice 21 Dec 2026, "Check + one-click fix"): two wires leaving a bus at the same
+ * point on the same side lie on top of each other, and a line arriving where a load (or another one-wire
+ * element) leaves on the other side looks as if it ran on into it; the fix slides the element's tap to a
+ * free spot.
  */
 
 import { BUS_TYPES, SWITCH_TYPES, CONTROLLER_TYPES } from './ports.js';
@@ -109,9 +115,116 @@ export function runChecks(view) {
         issues.push({ level: 'warn', kind: 'island', cells: isl.buses,
             text: `No source for ${isl.buses.length === 1 ? 'bus' : isl.buses.length + ' buses'} ${names}: add an external grid or generator, or close a switch` });
     }
+    issues.push(...sharedTaps(view));
+
     const rank = { error: 0, warn: 1 };
     issues.sort((p, q) => rank[p.level] - rank[q.level]);
     return issues;
+}
+
+const TAP_TOL = 8;      // diagram units: taps nearer than this share a spot
+const TAP_GAP = 30;     // how far apart the fix puts them
+
+/** Where each wire meets each bus: [{ bus, busItem, edge, far, x, side, end }] (horizontal buses only). */
+function busTaps(view) {
+    const model = view.model;
+    const taps = [];
+    for (const n of view.nodes.values()) {
+        const it = n.item;
+        if (it.kind !== 'wire' || it.type === 'Result' || !it.points || it.points.length < 2) continue;
+        const e = model.getCell(it.id);
+        if (!e || !model.isEdge(e)) continue;
+        for (const atEnd of [false, true]) {
+            const bus = model.getTerminal(e, !atEnd);
+            if (!bus || !BUS_TYPES.has(typeOf(bus))) continue;
+            const bn = view.nodes.get(bus.id);
+            if (!bn || (bn.item.rot && bn.item.rot % 180)) continue;
+            const P = it.points, p = atEnd ? P[P.length - 1] : P[0], q = atEnd ? P[P.length - 2] : P[1];
+            const side = Math.abs(q.y - p.y) > 0.5 ? Math.sign(q.y - p.y) : 0;
+            if (!side) continue;
+            taps.push({ bus, busItem: bn.item, edge: e, far: model.getTerminal(e, atEnd), x: p.x, side, end: atEnd ? 'entry' : 'exit' });
+        }
+    }
+    return taps;
+}
+
+/** A tap's name: the line it is, else the element at its far end. */
+const what = (t) => (LINE_EDGE_TYPES.has(typeOf(t.edge)) ? nameOf(t.edge, typeOf(t.edge)) : nameOf(t.far, typeOf(t.far)));
+
+/** Two wires leaving a bus at the same point on the same side, drawn over each other. */
+function sharedTaps(view) {
+    const issues = [];
+    const taps = busTaps(view);
+    const byBus = new Map();
+    for (const t of taps) { if (!byBus.has(t.bus.id)) byBus.set(t.bus.id, []); byBus.get(t.bus.id).push(t); }
+    for (const list of byBus.values()) {
+        for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+            const a = list[i], b = list[j];
+            if (Math.abs(a.x - b.x) >= TAP_GAP / 3 || a.edge === b.edge) continue;
+            // move the tap of the element hanging off the bus, not a line to another bus
+            const movable = (t) => t.far && !BUS_TYPES.has(typeOf(t.far)) && (view.model.getEdges(t.far) || []).length === 1;
+            const mv = movable(b) ? b : movable(a) ? a : null;
+            // Opposite sides: a line arriving where an element leaves looks as if it ran on into the element.
+            if (a.side !== b.side && !mv) continue;
+            const stay = mv === a ? b : a;
+            const bus = a.bus;
+            const across = a.side !== b.side;
+            issues.push({ level: 'warn', kind: 'tap', cells: [mv ? mv.far : a.edge, stay.far || stay.edge, bus],
+                text: across
+                    ? `${what(stay)} and ${what(mv)} meet ${nameOf(bus, 'Bus')} at the same point from opposite sides, so the line seems to run on into ${what(mv)}`
+                    : `${what(a)} and ${what(b)} leave ${nameOf(bus, 'Bus')} at the same point and are drawn over each other`,
+                fix: mv ? { label: 'Spread', run: (v) => {
+                    // look again: the list may be older than the diagram
+                    const fresh = busTaps(v).filter((t) => t.bus === bus);
+                    const me = fresh.find((t) => t.edge === mv.edge);
+                    if (!me) return false;
+                    if (!fresh.some((t) => t !== me && (across || t.side === me.side) && Math.abs(t.x - me.x) < TAP_GAP / 3)) return true;
+                    return spreadTap(v, me, fresh);
+                } } : null });
+        }
+    }
+    return issues;
+}
+
+/** Slide an element (and its wire's tap) along its bus to the nearest spot clear of the other taps. */
+export function spreadTap(view, tap, busTapsList) {
+    const m = view.model;
+    const it = tap.busItem;
+    const rest = (busTapsList || busTaps(view).filter((t) => t.bus === tap.bus)).filter((t) => t.edge !== tap.edge);
+    // clear of every tap if the bus has room, else of the taps on the same side; a half step if that is all there is
+    const tries = [[rest, TAP_GAP], [rest.filter((t) => t.side === tap.side), TAP_GAP], [rest.filter((t) => t.side === tap.side), TAP_GAP / 2]];
+    let dx = null;
+    for (const [others, gap] of tries) {
+        for (let k = 1; k <= 24 && dx === null; k++) {
+            for (const sgn of [1, -1]) {
+                const x = tap.x + sgn * k * gap;
+                if (x < it.x + 4 || x > it.x + it.w - 4) continue;
+                if (others.every((o) => Math.abs(o.x - x) >= gap * 0.8)) { dx = sgn * k * gap; break; }
+            }
+        }
+        if (dx !== null) break;
+    }
+    if (dx === null) return false;
+    m.beginUpdate();
+    try {
+        const g = m.getGeometry(tap.far);
+        if (g) { const ng = g.clone(); ng.translate(dx, 0); m.setGeometry(tap.far, ng); }
+        const eg = m.getGeometry(tap.edge);
+        if (eg && eg.points && eg.points.length) {
+            const ng = eg.clone();
+            ng.points = eg.points.map((p) => new mxPoint(p.x + dx, p.y));
+            m.setGeometry(tap.edge, ng);
+        }
+        const fx = Math.round(((tap.x + dx - it.x) / Math.max(it.w, 1)) * 1000) / 1000;
+        let st = String(tap.edge.style || '');
+        st = mxUtils.setStyle(st, tap.end + 'X', fx);
+        st = mxUtils.setStyle(st, tap.end + 'Y', 0.5);
+        if (st !== tap.edge.style) m.setStyle(tap.edge, st);
+        view.source.invalidate && view.source.invalidate();
+    } finally {
+        m.endUpdate();
+    }
+    return true;
 }
 
 /** One marker per element concerned, sized for the screen at the view's zoom. */
