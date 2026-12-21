@@ -1,5 +1,5 @@
 /**
- * Map Editor initializer - adds Map Editor button and menu integration
+ * Map Editor initializer - adds Map Editor to the View menu
  */
 
 import { MapEditorDialog } from '../dialogs/MapEditorDialog.js';
@@ -61,40 +61,20 @@ function initializeMapEditor() {
             return;
         }
 
-        if (document.getElementById('electrisim-map-editor-btn')) {
-            console.log('Map Editor button already added');
-            return;
+        // View > Map Editor..., in place of a floating button over the palette
+        if (editorUi.actions.get('mapEditor')) return;
+        const act = editorUi.actions.addAction('mapEditor', () => window.showMapEditorDialog());
+        act.label = 'Map Editor (geographic layout)...';
+        const view = editorUi.menus.get('view');
+        if (view) {
+            const base = view.funct;
+            view.funct = function (menu, parent) {
+                base.apply(this, arguments);
+                menu.addSeparator(parent);
+                const item = editorUi.menus.addMenuItem(menu, 'mapEditor', parent);
+                if (item) item.setAttribute('title', 'Place nodes and draw cables on a real map; generates the electrical model with geographic cable lengths');
+            };
         }
-
-        const btn = document.createElement('button');
-        btn.id = 'electrisim-map-editor-btn';
-        btn.title = 'Map Editor - Place nodes and draw cables on a real map to generate electrical model with geographic cable lengths';
-        btn.textContent = '🗺️ Map';
-        btn.style.cssText = `
-            position: fixed;
-            bottom: 20px;
-            left: 20px;
-            z-index: 9999;
-            padding: 8px 14px;
-            font-size: 13px;
-            cursor: pointer;
-            border: 1px solid #4caf50;
-            border-radius: 6px;
-            background: #4caf50;
-            color: #fff;
-            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
-        `;
-        btn.onmouseover = () => {
-            btn.style.background = '#43a047';
-            btn.style.boxShadow = '0 2px 12px rgba(0,0,0,0.3)';
-        };
-        btn.onmouseout = () => {
-            btn.style.background = '#4caf50';
-            btn.style.boxShadow = '0 2px 8px rgba(0,0,0,0.2)';
-        };
-        btn.onclick = () => window.showMapEditorDialog();
-        document.body.appendChild(btn);
-
         console.log('Map Editor initialized');
     } catch (err) {
         console.error('Map Editor init error:', err);
