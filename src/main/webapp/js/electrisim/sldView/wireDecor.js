@@ -7,7 +7,9 @@
  *   runs stretch to meet them); a run that ends on a terminal stays where it is.
  * - Line jumps: where a horizontal run crosses a vertical run of another wire, the horizontal one hops over it
  *   with a small arc, as the old canvas drew with jumpStyle=arc (sldStyle.js gives every wire that style).
- *   A wire that only touches another (a T, a shared end) does not hop.
+ *   A wire that only touches another (a T, a shared end) does not hop. Runs within FLAT units of level count
+ *   (drawings built from a spec end long runs a unit or two off level: C003 had 0 hops before this), and the
+ *   arc follows the run's own slope.
  *
  * decorateWires(view) works over view.nodes and rewrites each affected wire's .ink and .hit paths; the printed
  * sheet copies the wire layer, so it gets the same drawing.
@@ -16,18 +18,20 @@
 const LANE = 12;           // units between wires sharing a run (half the usual 20-unit drop spacing plus a little)
 const R = 5;               // jump radius (jumpSize 10, as on the old canvas)
 const EPS = 0.5;           // same line when closer than this
+const FLAT = 2;            // a run this close to level (and 20x longer than its rise) still crosses as level
 const MAX_SEGMENTS = 20000;
 
 const f1 = (v) => (Math.round(v * 10) / 10).toString();
 
-function orthoRuns(id, P) {
+function orthoRuns(id, P, tol = EPS) {
     const runs = [];
     for (let i = 1; i < P.length; i++) {
         const a = P[i - 1], b = P[i];
-        const h = Math.abs(a.y - b.y) < EPS && Math.abs(a.x - b.x) >= EPS;
-        const v = Math.abs(a.x - b.x) < EPS && Math.abs(a.y - b.y) >= EPS;
+        const dx = Math.abs(a.x - b.x), dy = Math.abs(a.y - b.y);
+        const h = dy < EPS ? dx >= EPS : (dy <= tol && dx >= 20 * dy);
+        const v = dx < EPS ? dy >= EPS : (dx <= tol && dy >= 20 * dx);
         if (!h && !v) continue;
-        runs.push({ id, i, h, c: h ? a.y : a.x, lo: h ? Math.min(a.x, b.x) : Math.min(a.y, b.y), hi: h ? Math.max(a.x, b.x) : Math.max(a.y, b.y) });
+        runs.push({ id, i, h, c: h ? (a.y + b.y) / 2 : (a.x + b.x) / 2, lo: h ? Math.min(a.x, b.x) : Math.min(a.y, b.y), hi: h ? Math.max(a.x, b.x) : Math.max(a.y, b.y) });
     }
     return runs;
 }
@@ -104,12 +108,15 @@ function pathWithJumps(id, P, vRuns) {
     let d = 'M' + f1(P[0].x) + ' ' + f1(P[0].y);
     for (let i = 1; i < P.length; i++) {
         const a = P[i - 1], b = P[i];
-        const horiz = Math.abs(a.y - b.y) < EPS && Math.abs(a.x - b.x) > 4 * R;
+        const rise = Math.abs(a.y - b.y), run = Math.abs(a.x - b.x);
+        const horiz = run > 4 * R && (rise < EPS || (rise <= FLAT && run >= 20 * rise));
         if (horiz) {
-            const lo = Math.min(a.x, b.x), hi = Math.max(a.x, b.x), y = a.y;
+            const lo = Math.min(a.x, b.x), hi = Math.max(a.x, b.x);
+            const yAt = (x) => a.y + (b.y - a.y) * (x - a.x) / (b.x - a.x);
             let xs = [];
             for (const v of vRuns) {
                 if (v.id === id || v.c <= lo + 2 * R || v.c >= hi - 2 * R) continue;
+                const y = yAt(v.c);
                 if (y <= v.lo + 1 || y >= v.hi - 1) continue;   // touching an end is a joint, not a crossing
                 xs.push(v.c);
             }
@@ -120,8 +127,8 @@ function pathWithJumps(id, P, vRuns) {
                 for (const x of xs) {
                     if (Math.abs(x - last) < 2 * R + 2) continue;   // too close to the last hop: one arc covers both
                     last = x;
-                    d += 'L' + f1(x - dir * R) + ' ' + f1(y)
-                        + 'A' + R + ' ' + R + ' 0 0 ' + (dir > 0 ? 1 : 0) + ' ' + f1(x + dir * R) + ' ' + f1(y);
+                    d += 'L' + f1(x - dir * R) + ' ' + f1(yAt(x - dir * R))
+                        + 'A' + R + ' ' + R + ' 0 0 ' + (dir > 0 ? 1 : 0) + ' ' + f1(x + dir * R) + ' ' + f1(yAt(x + dir * R));
                 }
             }
         }
@@ -142,7 +149,7 @@ export function decorateWires(view) {
     const moved = laneOffsets(wires);
     const drawn = new Map([...wires].map(([id, P]) => [id, moved.get(id) || P]));
     const vRuns = [];
-    for (const [id, P] of drawn) for (const r of orthoRuns(id, P)) if (!r.h) vRuns.push(r);
+    for (const [id, P] of drawn) for (const r of orthoRuns(id, P, FLAT)) if (!r.h) vRuns.push(r);
     if (vRuns.length > MAX_SEGMENTS) vRuns.length = 0;
     vRuns.sort((a, b) => a.c - b.c);
     let jumps = 0;
