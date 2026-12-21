@@ -216,14 +216,16 @@ function removeOldLayers(host) {
  * Impedance-style approach: bake terminal labels into the SVG image itself via data URI.
  * The text is part of the rasterized image, so it scales identically with the symbol — no zoom issues.
  */
+/* Stroke widths match the plain sym-*transformer*.svg files: each draws 2 px at the symbol's standard size,
+ * the width of a wire, terminal stubs included, so a wire runs into its symbol at one weight. */
 const SVG_2W_TEMPLATE =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-45 -30 90 58">' +
-    '<circle cx="-10" cy="0" r="14" fill="none" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<circle cx="10" cy="0" r="14" fill="none" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<line x1="-35" y1="0" x2="-24" y2="0" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<line x1="24" y1="0" x2="35" y2="0" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<line x1="-35" y1="0" x2="-41" y2="0" stroke="#1a1a2e" stroke-width="1.25" stroke-linecap="square"/>' +
-    '<line x1="35" y1="0" x2="41" y2="0" stroke="#1a1a2e" stroke-width="1.25" stroke-linecap="square"/>' +
+    '<circle cx="-10" cy="0" r="14" fill="none" stroke="#1a1a2e" stroke-width="4.5"/>' +
+    '<circle cx="10" cy="0" r="14" fill="none" stroke="#1a1a2e" stroke-width="4.5"/>' +
+    '<line x1="-35" y1="0" x2="-24" y2="0" stroke="#1a1a2e" stroke-width="4.5"/>' +
+    '<line x1="24" y1="0" x2="35" y2="0" stroke="#1a1a2e" stroke-width="4.5"/>' +
+    '<line x1="-35" y1="0" x2="-41" y2="0" stroke="#1a1a2e" stroke-width="4.5" stroke-linecap="square"/>' +
+    '<line x1="35" y1="0" x2="41" y2="0" stroke="#1a1a2e" stroke-width="4.5" stroke-linecap="square"/>' +
     '<text x="-35" y="-5" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="9" fill="#1a1a2e">%%0%%</text>' +
     '<text x="35" y="-5" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="9" fill="#1a1a2e">%%1%%</text>' +
     '</svg>';
@@ -231,27 +233,27 @@ const SVG_2W_TEMPLATE =
 /** Vertical SLD / sym-transformer-v: HV top, LV bottom (matches import cell 72×108). */
 const SVG_2W_TEMPLATE_VERTICAL =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-30 -45 60 90">' +
-    '<circle cx="0" cy="-12" r="14" fill="none" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<circle cx="0" cy="12" r="14" fill="none" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<line x1="0" y1="-26" x2="0" y2="-36" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<line x1="0" y1="26" x2="0" y2="36" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<line x1="0" y1="-36" x2="0" y2="-41" stroke="#1a1a2e" stroke-width="1.25" stroke-linecap="square"/>' +
-    '<line x1="0" y1="36" x2="0" y2="41" stroke="#1a1a2e" stroke-width="1.25" stroke-linecap="square"/>' +
+    '<circle cx="0" cy="-12" r="14" fill="none" stroke="#1a1a2e" stroke-width="2.73"/>' +
+    '<circle cx="0" cy="12" r="14" fill="none" stroke="#1a1a2e" stroke-width="2.73"/>' +
+    '<line x1="0" y1="-26" x2="0" y2="-36" stroke="#1a1a2e" stroke-width="2.73"/>' +
+    '<line x1="0" y1="26" x2="0" y2="36" stroke="#1a1a2e" stroke-width="2.73"/>' +
+    '<line x1="0" y1="-36" x2="0" y2="-41" stroke="#1a1a2e" stroke-width="2.73" stroke-linecap="square"/>' +
+    '<line x1="0" y1="36" x2="0" y2="41" stroke="#1a1a2e" stroke-width="2.73" stroke-linecap="square"/>' +
     '<text x="16" y="-9" text-anchor="start" font-family="sans-serif" font-weight="bold" font-size="9" fill="#1a1a2e">%%0%%</text>' +
     '<text x="16" y="16" text-anchor="start" font-family="sans-serif" font-weight="bold" font-size="9" fill="#1a1a2e">%%1%%</text>' +
     '</svg>';
 
 const SVG_3W_TEMPLATE =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-45 -45 90 95">' +
-    '<circle cx="-10" cy="-8" r="14" fill="none" stroke="#1a1a2e" stroke-width="2"/>' +
-    '<circle cx="10" cy="-8" r="14" fill="none" stroke="#1a1a2e" stroke-width="2"/>' +
-    '<circle cx="0" cy="12" r="14" fill="none" stroke="#1a1a2e" stroke-width="2"/>' +
-    '<line x1="-36" y1="-8" x2="-24" y2="-8" stroke="#1a1a2e" stroke-width="2"/>' +
-    '<line x1="24" y1="-8" x2="36" y2="-8" stroke="#1a1a2e" stroke-width="2"/>' +
-    '<line x1="0" y1="36" x2="0" y2="26" stroke="#1a1a2e" stroke-width="2"/>' +
-    '<line x1="-36" y1="-8" x2="-42" y2="-8" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>' +
-    '<line x1="36" y1="-8" x2="42" y2="-8" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>' +
-    '<line x1="0" y1="36" x2="0" y2="42" stroke="#1a1a2e" stroke-width="1.5" stroke-linecap="square"/>' +
+    '<circle cx="-10" cy="-8" r="14" fill="none" stroke="#1a1a2e" stroke-width="4.75"/>' +
+    '<circle cx="10" cy="-8" r="14" fill="none" stroke="#1a1a2e" stroke-width="4.75"/>' +
+    '<circle cx="0" cy="12" r="14" fill="none" stroke="#1a1a2e" stroke-width="4.75"/>' +
+    '<line x1="-36" y1="-8" x2="-24" y2="-8" stroke="#1a1a2e" stroke-width="4.75"/>' +
+    '<line x1="24" y1="-8" x2="36" y2="-8" stroke="#1a1a2e" stroke-width="4.75"/>' +
+    '<line x1="0" y1="36" x2="0" y2="26" stroke="#1a1a2e" stroke-width="4.75"/>' +
+    '<line x1="-36" y1="-8" x2="-42" y2="-8" stroke="#1a1a2e" stroke-width="4.75" stroke-linecap="square"/>' +
+    '<line x1="36" y1="-8" x2="42" y2="-8" stroke="#1a1a2e" stroke-width="4.75" stroke-linecap="square"/>' +
+    '<line x1="0" y1="36" x2="0" y2="42" stroke="#1a1a2e" stroke-width="4.75" stroke-linecap="square"/>' +
     '<text x="-34" y="-18" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="9" fill="#1a1a2e">%%0%%</text>' +
     '<text x="34" y="-18" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="9" fill="#1a1a2e">%%1%%</text>' +
     '<text x="10" y="38" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="9" fill="#1a1a2e">%%2%%</text>' +
@@ -260,15 +262,15 @@ const SVG_3W_TEMPLATE =
 /** Vertical plant SLD: HV up, two LV windings down (BESS three-winding skid). */
 const SVG_3W_TEMPLATE_VERTICAL =
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-48 -48 96 100">' +
-    '<circle cx="0" cy="-8" r="14" fill="none" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<circle cx="-12" cy="12" r="14" fill="none" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<circle cx="12" cy="12" r="14" fill="none" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<line x1="0" y1="-22" x2="0" y2="-40" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<line x1="0" y1="-40" x2="0" y2="-44" stroke="#1a1a2e" stroke-width="1.25" stroke-linecap="square"/>' +
-    '<line x1="-12" y1="26" x2="-12" y2="42" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<line x1="-12" y1="42" x2="-12" y2="46" stroke="#1a1a2e" stroke-width="1.25" stroke-linecap="square"/>' +
-    '<line x1="12" y1="26" x2="12" y2="42" stroke="#1a1a2e" stroke-width="1.5"/>' +
-    '<line x1="12" y1="42" x2="12" y2="46" stroke="#1a1a2e" stroke-width="1.25" stroke-linecap="square"/>' +
+    '<circle cx="0" cy="-8" r="14" fill="none" stroke="#1a1a2e" stroke-width="3.33"/>' +
+    '<circle cx="-12" cy="12" r="14" fill="none" stroke="#1a1a2e" stroke-width="3.33"/>' +
+    '<circle cx="12" cy="12" r="14" fill="none" stroke="#1a1a2e" stroke-width="3.33"/>' +
+    '<line x1="0" y1="-22" x2="0" y2="-40" stroke="#1a1a2e" stroke-width="3.33"/>' +
+    '<line x1="0" y1="-40" x2="0" y2="-44" stroke="#1a1a2e" stroke-width="3.33" stroke-linecap="square"/>' +
+    '<line x1="-12" y1="26" x2="-12" y2="42" stroke="#1a1a2e" stroke-width="3.33"/>' +
+    '<line x1="-12" y1="42" x2="-12" y2="46" stroke="#1a1a2e" stroke-width="3.33" stroke-linecap="square"/>' +
+    '<line x1="12" y1="26" x2="12" y2="42" stroke="#1a1a2e" stroke-width="3.33"/>' +
+    '<line x1="12" y1="42" x2="12" y2="46" stroke="#1a1a2e" stroke-width="3.33" stroke-linecap="square"/>' +
     '<text x="16" y="-6" text-anchor="start" font-family="sans-serif" font-weight="bold" font-size="9" fill="#1a1a2e">%%0%%</text>' +
     '<text x="-28" y="16" text-anchor="end" font-family="sans-serif" font-weight="bold" font-size="9" fill="#1a1a2e">%%1%%</text>' +
     '<text x="28" y="16" text-anchor="start" font-family="sans-serif" font-weight="bold" font-size="9" fill="#1a1a2e">%%2%%</text>' +
