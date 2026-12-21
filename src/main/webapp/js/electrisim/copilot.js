@@ -401,8 +401,11 @@ function ensurePanel() {
 
 function place() {
     if (!panel) return;
+    // Below the toolbar row, or below the new SLD editor's bar when it fills the window and the row is hidden.
     const tb = document.querySelector('.geToolbarContainer');
-    const top = tb ? Math.round(tb.getBoundingClientRect().bottom) : 90;
+    const bar = document.querySelector('.sldv-pane.full .sldv-bar');
+    const top = tb && tb.style.display !== 'none' ? Math.round(tb.getBoundingClientRect().bottom)
+        : bar ? Math.round(bar.getBoundingClientRect().bottom) : 90;
     panel.style.top = top + 'px';
     panel.style.width = (parseInt(localStorage.getItem(WIDTH_KEY), 10) || 420) + 'px';
 }
@@ -836,5 +839,6 @@ hookPopupMenu();
 window.addEventListener('load', hookPopupMenu);
 
 window.electrisimCopilotToggle = toggle;
+window.electrisimCopilotPlace = place;
 window.electrisimCopilotAsk = (text) => { toggle(true); show('chat'); send(text); };
 window.electrisimCopilotTools = PAGE_TOOLS;   // for tests in the browser console
