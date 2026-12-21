@@ -1292,6 +1292,16 @@ I int[kA]: ${formatNumber(row.i_interrupting_ka)}`;
         });
         simProgress.overlay.append('Preparing network data…', { time: true });
 
+        // One model update for the whole payload build, as in loadFlow.js: transformers are restyled
+        // one by one, and outside an update each restyle redraws the whole diagram (GB: 1,650 of them).
+        // The build has no awaits, so the timer closes the update after it, even on an early return.
+        const scBatchModel = (b || grafka) && (b || grafka).getModel ? (b || grafka).getModel() : null;
+        const scBatchLevel = scBatchModel ? scBatchModel.updateLevel : 0;
+        if (scBatchModel) {
+            scBatchModel.beginUpdate();
+            setTimeout(() => { while (scBatchModel.updateLevel > scBatchLevel) scBatchModel.endUpdate(); }, 0);
+        }
+
         const hasParams = Array.isArray(a) ? a.length > 0 : (a && typeof a === 'object' && ('fault' in a || 'engine' in a));
         if (!hasParams) {
             simProgress.overlay.remove();
@@ -1372,6 +1382,7 @@ I int[kA]: ${formatNumber(row.i_interrupting_ka)}`;
             const obj = prepareNetworkData(b, simulationParameters, { removeResultCells: false });
             console.log('Short Circuit data prepared:', JSON.stringify(obj));
             console.log('Using backend URL:', ENV.backendUrl);
+            if (scBatchModel && scBatchModel.updateLevel > scBatchLevel) scBatchModel.endUpdate();
             processNetworkData(ENV.backendUrl + "/", obj, b, grafka, { isAnsi });
         } catch (error) {
             console.error('Short circuit network preparation failed:', error);

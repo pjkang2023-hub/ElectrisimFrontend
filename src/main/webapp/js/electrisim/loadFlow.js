@@ -3639,6 +3639,17 @@ Loading[%]: ${formatNumber(cell.loading_percent, 1)}`;
         });
         simProgress.overlay.append('Preparing network data…', { time: true });
 
+        // One model update for the whole payload build: it restyles every line and transformer
+        // (black, or red when unresolved), and outside an update each of those redraws the diagram.
+        // On GB (14.5k cells, 1,650 transformers, 1,557 lines) that froze the page for over 30 min.
+        // The build has no awaits, so the timer closes the update after it, even if it throws.
+        const lfBatchModel = (b || grafka) && (b || grafka).getModel ? (b || grafka).getModel() : null;
+        const lfBatchLevel = lfBatchModel ? lfBatchModel.updateLevel : 0;
+        if (lfBatchModel) {
+            lfBatchModel.beginUpdate();
+            setTimeout(() => { while (lfBatchModel.updateLevel > lfBatchLevel) lfBatchModel.endUpdate(); }, 0);
+        }
+
         console.log('🔍 loadFlowPandaPower callback received parameter "a":', a);
         console.log('🔍 Type of "a":', typeof a, ', Is array?', Array.isArray(a));
         console.log('🔍 a.exportPython:', a?.exportPython);
@@ -4946,6 +4957,7 @@ Loading[%]: ${formatNumber(cell.loading_percent, 1)}`;
             console.log('🌐 Using backend URL:', ENV.backendUrl);
         }
 
+        if (lfBatchModel && lfBatchModel.updateLevel > lfBatchLevel) lfBatchModel.endUpdate();
         processNetworkData(ENV.backendUrl + "/", obj, b, grafka);
         
         // Clean up caches and references to prevent memory accumulation
