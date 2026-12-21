@@ -1117,6 +1117,7 @@ export function snapToGrid(graph, parent) {
  *   'auto'   - lay the whole page out as a single-line diagram (relayoutSld)
  *   'tidy'   - move result boxes off the symbols and each other
  *   'snap'   - snap elements to the grid
+ * Returns what happened: {ok, cancelled?, moved?} (moved: how many elements 'snap' moved).
  */
 export function runSldLayout(ui, which) {
     const graph = ui.editor.graph;
@@ -1125,7 +1126,7 @@ export function runSldLayout(ui, which) {
     if (which === 'auto' || which === 'arrange') {
         const buses = graph.getChildVertices(parent).filter((c) => shapeOf(c) === 'Bus').length;
         if (buses > 80 && !window.confirm(`This page has ${buses} buses. The single-line layout `
-            + 'redraws all of them and may take a while. Lay it out?')) return;
+            + 'redraws all of them and may take a while. Lay it out?')) return { ok: false, cancelled: true };
     }
     let ok = true;
     let moved = 0;
@@ -1148,6 +1149,7 @@ export function runSldLayout(ui, which) {
     }
     if (!ok) window.alert('No single-line network found on this page to lay out (it needs buses and the elements connected to them).');
     else if (which === 'snap' && moved === 0) ui.editor.setStatus && ui.editor.setStatus('Everything is already on the grid.');
+    return which === 'snap' ? { ok, moved } : { ok };
 }
 
 window.runSldLayout = runSldLayout;
