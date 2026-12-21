@@ -4,10 +4,19 @@
  * View > New SLD View (or ?sld=new in the address) opens the new view to the right of the old
  * canvas, on the same model: edit in either and the other follows. The view module loads only
  * when the pane first opens.
+ *
+ * Full-window mode (SLD plan phase 5, first switch-over slice, opt-in): View > New SLD Editor
+ * (full window), or the pane's expand button, lays the pane over the whole drawing area - the old
+ * canvas, its sidebar and format panel are covered, the menu bar, toolbar and page tabs stay. The
+ * old canvas stays loaded underneath, so every dialog and study works as before. The choice is
+ * remembered in this browser; the pane's close button goes back to the old canvas.
  */
 
 const PANE_MIN = 260;
 const STORE_W = 'electrisim.sldView.width';
+const STORE_FULL = 'electrisim.sldView.full';
+const fullSaved = () => { try { return localStorage.getItem(STORE_FULL) === '1'; } catch (e) { return false; } };
+const saveFull = (on) => { try { localStorage.setItem(STORE_FULL, on ? '1' : '0'); } catch (e) { /* storage blocked */ } };
 import { attachFlowResults } from './flowResults.js';   // also keeps the last load flow result from startup
 
 let pane = null;
@@ -17,6 +26,11 @@ const CSS = `
   font:12px Inter,'Segoe UI',Roboto,Arial,sans-serif;color:#1f2328;min-width:${PANE_MIN}px}
 .sldv-split{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:3}
 .sldv-split:hover,.sldv-split.drag{background:rgba(9,105,218,.25)}
+.sldv-pane.full{z-index:6;border-left:0;border-top:1px solid #d0d7de}
+.sldv-pane.full .sldv-split{display:none}
+.sldv-pane .sldv-full-only{display:none}
+.sldv-pane.full .sldv-full-only{display:inline-flex}
+.sldv-pane.full .sldv-side-only{display:none}
 .sldv-bar{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:4px 6px;border-bottom:1px solid #d0d7de;background:#f6f8fa;flex:none}
 .sldv-title{font-weight:600;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sldv-title small{font-weight:400;color:#57606a;margin-left:6px}
@@ -100,6 +114,8 @@ const CSS = `
 
 const ICON = {
     fault: '<svg viewBox="0 0 16 16"><path d="M9 1.5L3.5 9h3.5L5.5 14.5 12.5 6.5H9L10.5 1.5z"/></svg>',
+    full: '<svg viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4M2 2l4.5 4.5M14 2L9.5 6.5M14 14L9.5 9.5M2 14l4.5-4.5"/></svg>',
+    side: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1"/><path d="M8 3v10"/></svg>',
     boxes: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="9" rx="1"/><path d="M4.5 6h7M4.5 8.5h5"/></svg>',
     fit: '<svg viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>',
     zin: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4M7 5v4"/></svg>',
@@ -303,6 +319,20 @@ function layout(ui) {
     if (!pane) return;
     const dc = ui.diagramContainer;
     const baseRight = px(dc.style.right) - (pane.appliedWidth || 0);
+    if (pane.full) {
+        // Over the whole drawing area: the old canvas keeps its own size underneath.
+        dc.style.right = baseRight + 'px';
+        if (ui.tabContainer) ui.tabContainer.style.right = dc.style.right;
+        pane.appliedWidth = 0;
+        Object.assign(pane.el.style, {
+            top: dc.style.top || dc.offsetTop + 'px',
+            bottom: dc.style.bottom || '0px',         // the page tabs stay in view below
+            left: '0px', right: '0px', width: 'auto', height: '',
+        });
+        ui.editor.graph.sizeDidChange();
+        return;
+    }
+    pane.el.style.left = '';
     const total = (dc.parentNode || document.body).clientWidth;
     const maxW = Math.max(PANE_MIN, total - baseRight - px(dc.style.left) - 200);
     pane.width = Math.min(Math.max(pane.width, PANE_MIN), maxW);
@@ -375,7 +405,9 @@ export async function openSldView() {
         + `<button data-cmd="del" title="Delete the selection with its wires (Delete)">${ICON.del}</button>`
         + `<button data-cmd="undo" title="Undo (Ctrl+Z)">${ICON.undo}</button>`
         + `<button data-cmd="redo" title="Redo (Ctrl+Y)">${ICON.redo}</button>`
-        + `<button data-cmd="close" title="Close the new view">${ICON.close}</button></div>`
+        + `<button data-cmd="full" class="sldv-side-only" title="Full window: the new editor over the whole drawing area (the old canvas stays loaded underneath)">${ICON.full}</button>`
+        + `<button data-cmd="side" class="sldv-full-only" title="Side by side: show the old canvas again, with this view beside it">${ICON.side}</button>`
+        + `<button data-cmd="close" title="Close the new view and go back to the old canvas">${ICON.close}</button></div>`
         + '<div class="sldv-body"><div class="sldv-host"></div></div><div class="sldv-status">Loading...</div>';
     ui.diagramContainer.parentNode.appendChild(el);
     pane = {
@@ -384,6 +416,7 @@ export async function openSldView() {
         status: el.querySelector('.sldv-status'),
         width: parseInt(localStorage.getItem(STORE_W), 10) || Math.max(PANE_MIN, Math.round(ui.diagramContainer.clientWidth * 0.45)),
         appliedWidth: 0,
+        full: false,
         view: null,
         sourceName: 'Diagram 1',
     };
@@ -444,6 +477,7 @@ export async function openSldView() {
         else if (cmd === 'align') toggleAlignMenu(pane, view, b);
         else if (cmd === 'checks') checks.toggleList();
         else if (cmd === 'fault') faultOnSelection(ui, pane);
+        else if (cmd === 'full' || cmd === 'side') setFull(cmd === 'full');
         else if (cmd === 'boxes') {
             const a = ui.actions.get('resultBoxes');
             if (a) { a.funct(); syncBoxes(); pane.status.textContent = a.isSelected() ? 'Result boxes shown' : 'Result boxes hidden'; }
@@ -501,9 +535,28 @@ export async function openSldView() {
     return view;
 }
 
+/** Full window (true) or side by side (false); remembered in this browser. */
+export async function setFull(on) {
+    const ui = editorUi();
+    if (!ui) return;
+    if (!pane) await openSldView();
+    if (!pane) return;
+    pane.full = !!on;
+    pane.el.classList.toggle('full', pane.full);
+    saveFull(pane.full);
+    layout(ui);
+    const v = pane.view;
+    if (v) setTimeout(() => { if (pane && pane.view === v) { v.fit(); v.svg.focus({ preventScroll: true }); } }, 200);
+}
+
+export function isSldFull() {
+    return !!(pane && pane.full);
+}
+
 export function closeSldView() {
     const ui = editorUi();
     if (!pane || !ui) return;
+    if (pane.full) saveFull(false);       // closing is the way back to the old canvas
     if (pane.view) pane.view.destroy();
     if (pane.unhookSel) pane.unhookSel();
     if (pane.unhookRoot) pane.unhookRoot();
@@ -529,7 +582,14 @@ function install() {
     const act = ui.actions.addAction('sldNewView', () => (pane ? closeSldView() : openSldView()));
     act.label = 'New SLD View (side by side)';
     act.setToggleAction(true);
-    act.setSelectedCallback(() => !!pane);
+    act.setSelectedCallback(() => !!pane && !pane.full);
+    const full = ui.actions.addAction('sldFullEditor', () => {
+        if (pane && pane.full) closeSldView();
+        else setFull(true);
+    });
+    full.label = 'New SLD Editor (full window)';
+    full.setToggleAction(true);
+    full.setSelectedCallback(() => !!(pane && pane.full));
     const view = ui.menus.get('view');
     if (view) {
         const base = view.funct;
@@ -538,11 +598,15 @@ function install() {
             menu.addSeparator(parent);
             const item = ui.menus.addMenuItem(menu, 'sldNewView', parent);
             if (item) item.setAttribute('title', 'Open the new single-line view beside the canvas, on the same network: edit in either one');
+            const item2 = ui.menus.addMenuItem(menu, 'sldFullEditor', parent);
+            if (item2) item2.setAttribute('title', 'Use the new single-line editor over the whole drawing area; untick to go back to the old canvas. Remembered in this browser.');
         };
     }
     window.openSldView = openSldView;
     window.closeSldView = closeSldView;
-    if (/[?&]sld=new\b/.test(location.search)) setTimeout(openSldView, 500);
+    window.setSldFull = setFull;
+    if (fullSaved()) setTimeout(() => setFull(true), 500);
+    else if (/[?&]sld=new\b/.test(location.search)) setTimeout(openSldView, 500);
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install);
