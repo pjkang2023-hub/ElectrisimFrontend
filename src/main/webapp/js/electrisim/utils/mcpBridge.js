@@ -5,7 +5,8 @@
  * so it holds each diagram on a small local bridge (127.0.0.1:5503 by default)
  * and this script pulls them: poll for the next one, draw it with
  * buildDiagramFromModelJson, and report back what happened so the tool call can
- * tell the model whether the drawing worked.
+ * tell the model whether the drawing worked. Jobs of kind 'read' and 'edit'
+ * (read_diagram, edit_diagram) go to sldView/diagramOps.js instead.
  *
  * On by default only when Electrisim itself is served from this machine - a
  * hosted copy polling localhost would fill every visitor's console with
@@ -196,6 +197,24 @@
             });
     }
 
+    /** A read_diagram or edit_diagram job: run it on the diagram in view. */
+    function operate(job) {
+        if (!diagramOpen()) {
+            return Promise.resolve({ id: job.id, ok: false,
+                error: 'No diagram is open in Electrisim. Open or create one and try again.' });
+        }
+        return import('../sldView/diagramOps.js')
+            .then(function (ops) {
+                return job.kind === 'read' ? ops.readDiagram(job.args || {}) : ops.editDiagram(job.args || {});
+            })
+            .then(function (r) {
+                r = r || {};
+                return { id: job.id, ok: !!r.ok, content: r.content, error: r.ok ? null : (r.error || 'failed') };
+            }, function (err) {
+                return { id: job.id, ok: false, error: (err && err.message) || String(err) };
+            });
+    }
+
     function poll() {
         // Still poll when no diagram is open or the tab is hidden, so the bridge
         // knows the page is here, but say so: the diagram then stays queued
@@ -223,7 +242,7 @@
             })
             .then(function (job) {
                 if (!job) return null;
-                return draw(job).then(ack);
+                return (job.kind === 'read' || job.kind === 'edit' ? operate(job) : draw(job)).then(ack);
             })
             .then(function () { schedule(delay); }, function () {
                 // Bridge not running (no MCP server yet) - back off quietly.
