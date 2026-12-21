@@ -8,6 +8,7 @@
 
 import { IEC_SYMBOLS } from '../sldStyle.js';
 import { CONTROLS, CONTROL_ENGINE, controlIcon, ANNOTATIONS, annotIcon } from './annot.js';
+import { bayEntries, bayIcon } from './bays.js';
 
 /** Engine marks: the old palette's Pandapower-only, Microgrid and OpenDSS-only sections. */
 export const ENGINES = {
@@ -157,6 +158,11 @@ const PCSS = `
 .sldv-pal-key .eng.pp{background:#1f6feb}
 .sldv-pal-key .eng.dss{background:#bc4c00}
 .sldv-tile .txt{font-size:8px;color:#57606a;text-align:center;line-height:1.1}
+.sldv-tile.bay{position:relative;color:#1f2328}
+.sldv-tile.bay .txt{font-size:9px;line-height:1.1}
+.sldv-tile.bay.act{color:#0969da}
+.sldv-tile.bay .rm{position:absolute;top:0;right:1px;font-size:11px;line-height:11px;color:#57606a;display:none;cursor:pointer}
+.sldv-tile.bay.mine:hover .rm{display:block}
 .sldv-ghost{position:fixed;pointer-events:none;z-index:100000;opacity:.75;transform:translate(-50%,-50%)}
 .sldv-ghost img{width:36px;height:36px}
 `;
@@ -164,7 +170,7 @@ const PCSS = `
 /**
  * Build the palette column. onPick(entry, ev) starts a drag; onArm(entry|null) arms click-to-place.
  */
-export function buildPalette(host, { onDragStart, onArm }) {
+export function buildPalette(host, { onDragStart, onArm, onSaveBay, onRemoveBay }) {
     if (!document.getElementById('sldv-pal-css')) {
         const s = document.createElement('style');
         s.id = 'sldv-pal-css';
@@ -221,6 +227,54 @@ export function buildPalette(host, { onDragStart, onArm }) {
             tiles.push({ el: t, entry: e, head: h, grid, text: `${e.title} ${e.type} ${g.title} ${e.tags} ${ctl ? ctl[1] : ''} ${eng ? eng.name : ''}`.toLowerCase() });
         }
     }
+    // Bays: built-in, your own (kept in this browser), and Save selection. Rebuilt when you save or remove one.
+    const bayHead = document.createElement('h4');
+    bayHead.textContent = 'Bays';
+    const bayGrid = document.createElement('div');
+    bayGrid.className = 'sldv-pal-grid bays';
+    list.insertBefore(bayGrid, list.querySelector('h4'));
+    list.insertBefore(bayHead, bayGrid);
+    const renderBays = () => {
+        for (let i = tiles.length - 1; i >= 0; i--) if (tiles[i].grid === bayGrid) tiles.splice(i, 1);
+        bayGrid.innerHTML = '';
+        for (const e of bayEntries()) {
+            const t = document.createElement('button');
+            t.type = 'button';
+            t.className = 'sldv-tile bay' + (e.userBay ? ' mine' : '') + (e.action ? ' act' : '');
+            t.setAttribute('aria-label', e.title);
+            if (e.action) {
+                t.title = 'Save selection as a bay: select the elements and wires of a bay, then click here. Kept in this browser.';
+                t.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>';
+                t.addEventListener('click', () => onSaveBay && onSaveBay());
+            } else {
+                t.title = `${e.title}${e.userBay ? ` (your own: ${e.userBay.n} elements)` : ''}\nDrop it on a bus to hang it there, or on empty space to bring its own bus.\nDrag onto the view, or click and then click where it goes.`;
+                t.innerHTML = e.bay ? bayIcon(e.bay) : `<span class="txt">${e.title.replace(/[<>&]/g, '')}</span>`;
+                if (e.userBay) {
+                    const x = document.createElement('span');
+                    x.className = 'rm';
+                    x.title = `Remove "${e.title}" from your bays`;
+                    x.textContent = '×';
+                    x.addEventListener('pointerdown', (ev) => { ev.stopPropagation(); });
+                    x.addEventListener('click', (ev) => { ev.stopPropagation(); if (onRemoveBay) onRemoveBay(e.userBay.name); });
+                    t.appendChild(x);
+                }
+                t.addEventListener('pointerdown', (ev) => {
+                    if (ev.button !== 0) return;
+                    ev.preventDefault();
+                    onDragStart(e, ev, null);
+                });
+                t.addEventListener('click', () => {
+                    armed = armed === e ? null : e;
+                    tiles.forEach((x) => x.el.classList.toggle('armed', x.entry === armed));
+                    onArm(armed);
+                });
+            }
+            bayGrid.appendChild(t);
+            tiles.push({ el: t, entry: e, head: bayHead, grid: bayGrid, text: `${e.title} ${e.tags} bays`.toLowerCase() });
+        }
+    };
+    renderBays();
+
     el.querySelector('input').addEventListener('input', (ev) => {
         const q = ev.target.value.trim().toLowerCase();
         for (const t of tiles) t.el.style.display = !q || t.text.includes(q) ? '' : 'none';
@@ -233,6 +287,7 @@ export function buildPalette(host, { onDragStart, onArm }) {
     return {
         el,
         disarm() { armed = null; tiles.forEach((x) => x.el.classList.remove('armed')); },
+        refreshBays() { renderBays(); },
         toggle(open) { el.classList.toggle('closed', open === undefined ? !el.classList.contains('closed') : !open); },
     };
 }

@@ -197,6 +197,17 @@ function faceOnDraw(graph) {
     };
 }
 
+/** Give these cells' result boxes their face now, inside the caller's edit (one undo step, nothing left for the watcher). */
+export function styleResultsNow(model, cells) {
+    const walk = (c) => {
+        for (const ch of (c && c.children) || []) {
+            if (isResult(ch)) restyle(model, ch, textKeys(ch));
+            walk(ch);
+        }
+    };
+    (cells || []).forEach(walk);
+}
+
 /** Result boxes a study adds after the arrange: same face and size as the rest. */
 function watchResults(graph) {
     if (graph._sldStyleWatch || typeof mxEvent === 'undefined') return;
@@ -205,7 +216,11 @@ function watchResults(graph) {
     let busy = false, pending = null;
     model.addListener(mxEvent.CHANGE, (sender, evt) => {
         if (busy) return;
-        const changes = (evt && evt.getProperty('edit') && evt.getProperty('edit').changes) || [];
+        // Undo and redo are left alone: restyling what an undo just put back made a new edit each time,
+        // so Ctrl+Z could never get past it.
+        const edit = evt && evt.getProperty('edit');
+        if (edit && (edit.undone || edit.redone)) return;
+        const changes = (edit && edit.changes) || [];
         // a study adds or fills boxes; a box only moved (the tidy, or the user) is left where it is
         const filled = changes.filter((c) => c && !(typeof mxGeometryChange !== 'undefined' && c instanceof mxGeometryChange));
         const cells = filled.map((c) => c && (c.child || c.cell)).filter((c) => c && isResult(c));

@@ -9,12 +9,15 @@
 
 import { checkConnection } from './ports.js';
 import { routeEdge } from './router.js';
+import { placeBay } from './bays.js';
+import { styleResultsNow } from '../sldStyle.js';
 
 const GRID = 10;
 const snap = (v) => Math.round(v / GRID) * GRID;
 
 /** Place a palette entry with its centre at p (diagram coordinates). Returns the new cell. */
 export function createElement(view, entry, p) {
+    if (entry.bay || entry.userBay) return placeBay(view, entry, p);
     const graph = view.graph, model = view.model;
     const w = entry.w, h = entry.h;
     const cell = new mxCell(entry.value || '', new mxGeometry(snap(p.x - w / 2), snap(p.y - h / 2), w, h), entry.style);
@@ -23,6 +26,7 @@ export function createElement(view, entry, p) {
     try {
         graph.addCell(cell, graph.getDefaultParent());
         if (typeof window.electrisimConfigureNewCells === 'function') window.electrisimConfigureNewCells(graph, [cell]);
+        styleResultsNow(model, [cell]);
     } finally {
         model.endUpdate();
     }
@@ -73,6 +77,7 @@ export function connectEnds(view, a, b) {
             if (!has) window.createResultPlaceholder(graph, edge, edge, { logicalShape: 'Result', width: 70, height: 80, positionX: 0.5 });
         }
         if (edge) routeEdge(view, edge, 'auto');
+        if (edge) styleResultsNow(model, [edge]);
     } finally {
         model.endUpdate();
     }
