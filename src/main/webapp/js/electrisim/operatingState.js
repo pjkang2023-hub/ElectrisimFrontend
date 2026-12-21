@@ -181,7 +181,8 @@ function renderBanner() {
 // --- the dialogs -------------------------------------------------------------------------------------------------
 function modal(title, build) {
     const shade = document.createElement('div');
-    Object.assign(shade.style, { position: 'fixed', inset: '0', background: 'rgba(0,0,0,0.3)', zIndex: 10000,
+    // above the result windows (dashboards, the flow legend: 10000 - 10030) and the Copilot panel
+    Object.assign(shade.style, { position: 'fixed', inset: '0', background: 'rgba(0,0,0,0.3)', zIndex: 10050,
                                  display: 'flex', alignItems: 'center', justifyContent: 'center' });
     const box = document.createElement('div');
     Object.assign(box.style, { background: '#fff', borderRadius: '6px', padding: '16px 18px', width: 'min(640px, 92vw)',
@@ -591,6 +592,11 @@ function applyProtectionFields(graph, switches, fields) {
     return done;
 }
 
+/** A breaker's fields from a relay with no setting: no protection and nothing else. */
+function notSet(fields) {
+    return fields.protection_type === 'none' && Object.entries(fields).every(([k, v]) => k === 'protection_type' || v == null || v === '');
+}
+
 function siteProtectionDialog(ui) {
     const site = current.site;
     if (!site || !Array.isArray(site.relays) || !site.relays.length) {
@@ -604,7 +610,8 @@ function siteProtectionDialog(ui) {
         const intro = document.createElement('p');
         intro.textContent = "The Site's relay settings onto the drawn breakers - their Protection tab, for a "
             + 'protection coordination here. 87L / 87T become the differential relay, 87B its bus-differential '
-            + 'add-on, otherwise the definite-time overcurrent or the earth-fault relay: one relay per breaker.';
+            + 'add-on, otherwise the overcurrent relay (inverse time on an IEC curve, else definite time) or the '
+            + 'earth-fault relay: one relay per breaker. A relay with no setting yet leaves its breaker as drawn.';
         Object.assign(intro.style, { margin: '0 0 10px', color: '#555' });
         const g = document.createElement('select');
         for (const name of groups) {
@@ -631,13 +638,22 @@ function siteProtectionDialog(ui) {
                 });
                 const out = await response.json();
                 if (!response.ok || out.error) throw new Error(out.message || response.status);
-                const done = applyProtectionFields(ui.editor.graph, out.switches, out.fields);
-                const missing = Object.keys(out.switches).filter(id => !done.includes(id));
+                // a relay the Site has not set yet leaves its breaker as drawn, rather than taking its protection off
+                const unset = Object.keys(out.switches).filter(id => notSet(out.switches[id]));
+                if (unset.length === Object.keys(out.switches).length) {
+                    alert(`None of the relays in ${site.id || current.fileName} has a setting yet, so no breaker was changed.`);
+                    return;
+                }
+                const toSet = Object.fromEntries(Object.entries(out.switches).filter(([id]) => !unset.includes(id)));
+                const done = applyProtectionFields(ui.editor.graph, toSet, out.fields);
+                const missing = Object.keys(toSet).filter(id => !done.includes(id));
                 close();
                 modal('Site protection applied', (b2, close2) => {
                     const t = document.createElement('div');
                     t.textContent = `Settings group ${out.group}: ${done.length} breaker(s) set from ${site.id || current.fileName}.`
-                        + (missing.length ? ` Not in the drawing: ${missing.join(', ')}.` : '');
+                        + (unset.length ? ` Left as drawn, their relay not set yet: ${unset.join(', ')}.` : '')
+                        + (missing.length ? ` Not in the drawing: ${missing.join(', ')}.` : '')
+                        + ' Edit > Undo takes it back.';
                     b2.appendChild(t);
                     if ((out.notes || []).length) {
                         const det = document.createElement('details');
