@@ -1350,7 +1350,8 @@ function processCellStyles(b, labelka, isEdge = false) {
 
 function processVoltageColor(grafka, cell, vmPu) {
     if (!vmPu) return;
-    const voltage = parseFloat(vmPu.toFixed(2));
+    // judged at the 3 decimals the result box shows: 0.954 pu is in band, as the box says
+    const voltage = parseFloat(vmPu.toFixed(3));
     let color = null;
 
     if (voltage >= 1.1 || voltage <= 0.9) color = COLOR_STATES.DANGER;

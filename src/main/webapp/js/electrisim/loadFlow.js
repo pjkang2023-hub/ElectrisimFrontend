@@ -2293,7 +2293,8 @@ function loadFlowPandaPower(a, b, c) {
     function processVoltageColor(grafka, cell, vmPu) {
         const n = Number(vmPu);
         if (!Number.isFinite(n)) return;
-        const voltage = parseFloat(n.toFixed(2));
+        // judged at the 3 decimals the result box shows: 0.954 pu is in band, as the box says
+        const voltage = parseFloat(n.toFixed(3));
         let color = null;
 
         if (voltage >= 1.1 || voltage <= 0.9) color = COLOR_STATES.DANGER;
