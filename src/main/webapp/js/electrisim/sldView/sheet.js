@@ -12,6 +12,7 @@
 import { CONTROLS } from './annot.js';
 import { WIRE_W } from './sldView.js';
 import { placeTexts } from './declutter.js';
+import { MODES as TOPO_MODES, legendSvg } from './topology.js';
 
 const CONTROL_TYPES = new Set(Object.keys(CONTROLS));
 
@@ -184,6 +185,13 @@ export function sheetSvg(view, opts) {
     // texts at paper size, kept clear of symbols, wires and each other
     const obstacles = d.shapes.map(R);
     obstacles.push({ x: tbx, y: tby, w: tbW, h: tbH });   // the title block
+    // the topology legend, top left of the drawing area, when the view is coloured
+    let legendMark = '';
+    if (view.topo && view.topo.legend && view.topo.legend.length) {
+        const title = (TOPO_MODES.find((x) => x[0] === view.topo.mode) || [])[1] || '';
+        legendMark = legendSvg(title, view.topo.legend, ax, ay);
+        obstacles.push({ x: ax, y: ay, w: 38, h: 5 + view.topo.legend.length * 3.6 });
+    }
     const segments = [];
     for (const pts of d.wires) for (let i = 1; i < pts.length; i++) segments.push([P(pts[i - 1].x, pts[i - 1].y), P(pts[i].x, pts[i].y)]);
     const items = d.texts.map((t) => {
@@ -243,6 +251,7 @@ export function sheetSvg(view, opts) {
         + `<rect x="${r2(fx)}" y="${r2(fy)}" width="${r2(fw)}" height="${r2(fh)}" fill="none" stroke="#1f2328" stroke-width="0.6"/>`
         + `<g class="sldv-root" transform="translate(${r2(ox)} ${r2(oy)}) scale(${Math.round(k * 100000) / 100000})">${d.body}</g>`
         + `<g class="ptexts">${textSvg}</g>`
+        + legendMark
         + block + '</svg>';
 }
 

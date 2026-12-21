@@ -13,6 +13,7 @@ import { PrimaryDiagramSource } from './diagramSource.js';
 import { IEC_SYMBOLS } from '../sldStyle.js';
 import { portsFor, portPoint, busPort, busPortInLine, checkConnection } from './ports.js';
 import { placeTexts } from './declutter.js';
+import { computeTopology, paintTopology } from './topology.js';
 import { createElement, connectEnds, runAction, pasteAt, deleteSelection } from './authoring.js';
 import { routeMode, autoWiresOf, wiresForRouteCommand, routeWires, dragSegment, storeRoute } from './router.js';
 import { guideSession, snapToGuides, flipSelection, alignSelection, distributeSelection } from './editTools.js';
@@ -345,7 +346,24 @@ export class SldView {
         this.lastBuildMs = performance.now() - t0;
         this.applyTransform();
         this.declutter();
+        this.paintTopo();
         this.selectionChanged();
+    }
+
+    /**
+     * Topology colouring (topology.js): this.topoMode is 'off', 'voltage', 'island' or 'energised'. Worked out
+     * again after every redraw, as a switch or a new wire changes it; onTopo(topo | null) shows the legend.
+     */
+    paintTopo() {
+        const mode = this.topoMode || 'off';
+        if (mode === 'off') {
+            if (this.topo) paintTopology(this, { colour: new Map() });
+            this.topo = null;
+        } else {
+            try { this.topo = { mode, ...computeTopology(this, mode) }; } catch (e) { console.error('SLD view: topology failed', e); this.topo = null; }
+            if (this.topo) paintTopology(this, this.topo);
+        }
+        if (this.onTopo) this.onTopo(this.topo);
     }
 
     /** Redraw the items standing for these top-level cells, in place. */
@@ -359,6 +377,7 @@ export class SldView {
         }
         this.cull();
         this.declutter();
+        this.paintTopo();
         this.selectionChanged();
     }
 

@@ -121,6 +121,11 @@ const CSS = `
 .sldv-svg .guide{stroke:#e5534b;stroke-width:1;stroke-dasharray:4 3;vector-effect:non-scaling-stroke;pointer-events:none}
 .sldv-menu{position:absolute;z-index:20;background:#fff;border:1px solid #d0d7de;border-radius:6px;box-shadow:0 6px 18px rgba(31,35,40,.15);padding:4px;display:none;font-size:12px}
 .sldv-menu.show{display:block}
+.sldv-menu .hd{padding:3px 8px 4px;color:#57606a;font-size:11px;font-weight:600}
+.sldv-menu .tick{display:inline-block;width:12px;color:#0969da}
+.sldv-legend{position:absolute;left:10px;bottom:10px;z-index:4;background:rgba(255,255,255,.95);border:1px solid #d0d7de;border-radius:6px;padding:6px 9px;font-size:11px;color:#1f2328;box-shadow:0 1px 4px rgba(31,35,40,.12);pointer-events:none}
+.sldv-legend .ttl{font-weight:600;margin-bottom:3px}
+.sldv-legend .row{display:flex;align-items:center;gap:6px;line-height:16px}
 .sldv-menu button{display:flex;align-items:center;gap:8px;width:100%;border:0;background:none;padding:4px 10px 4px 6px;border-radius:4px;cursor:pointer;color:#1f2328;text-align:left;white-space:nowrap}
 .sldv-menu button:hover{background:#eaeef2}
 .sldv-menu svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round}
@@ -154,6 +159,7 @@ const ICON = {
     dH: '<svg viewBox="0 0 16 16"><path d="M1.5 2v12M14.5 2v12"/><rect x="6" y="4" width="4" height="8"/></svg>',
     dV: '<svg viewBox="0 0 16 16"><path d="M2 1.5h12M2 14.5h12"/><rect x="4" y="6" width="8" height="4"/></svg>',
     checks: '<svg viewBox="0 0 16 16"><path d="M8 1.5l6.5 12h-13z"/><path d="M8 6v3.5M8 11.5v.5"/></svg>',
+    topo: '<svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h5M9 8h5M2 12h12"/><path d="M7 8h2" stroke-dasharray="1 1"/></svg>',
     redo: '<svg viewBox="0 0 16 16"><path d="M11 3l3 3-3 3M14 6H6.5a4 4 0 0 0 0 8H9"/></svg>',
 };
 
@@ -194,6 +200,58 @@ function toggleAlignMenu(pane, view, btn) {
         return;
     }
     m.classList.remove('show');
+}
+
+const STORE_TOPO = 'electrisim.sldView.topo';
+
+/** Topology colouring: the mode is remembered in this browser; a legend sits in the view's corner. */
+function setupTopo(pane, view) {
+    const legend = document.createElement('div');
+    legend.className = 'sldv-legend';
+    legend.hidden = true;
+    pane.host.appendChild(legend);
+    import('./topology.js').then((m) => {
+        pane.topoModes = m.MODES;
+        view.onTopo = (t) => {
+            const btn = pane.el.querySelector('[data-cmd="topo"]');
+            if (btn) btn.classList.toggle('on', !!t);
+            if (!t || !t.legend.length) { legend.hidden = true; return; }
+            legend.hidden = false;
+            legend.innerHTML = m.legendHtml((m.MODES.find((x) => x[0] === t.mode) || [])[1] || '', t.legend);
+        };
+        let mode = 'off';
+        try { mode = localStorage.getItem(STORE_TOPO) || 'off'; } catch (e) { /* private mode */ }
+        view.topoMode = mode;
+        view.paintTopo();
+    });
+}
+
+function toggleTopoMenu(pane, view, btn) {
+    let m = pane.el.querySelector('.sldv-menu.topo');
+    if (!m) {
+        m = document.createElement('div');
+        m.className = 'sldv-menu topo';
+        pane.el.appendChild(m);
+        m.addEventListener('click', (ev) => {
+            const b = ev.target.closest('button');
+            if (!b) return;
+            m.classList.remove('show');
+            view.topoMode = b.getAttribute('data-mode');
+            try { localStorage.setItem(STORE_TOPO, view.topoMode); } catch (e) { /* private mode */ }
+            view.paintTopo();
+            setTimeout(() => view.svg && view.svg.focus({ preventScroll: true }), 0);
+        });
+        document.addEventListener('pointerdown', (ev) => { if (!m.contains(ev.target) && !ev.target.closest('[data-cmd="topo"]')) m.classList.remove('show'); }, true);
+    }
+    const show = !m.classList.contains('show');
+    if (!show) { m.classList.remove('show'); return; }
+    const cur = view.topoMode || 'off';
+    m.innerHTML = '<div class="hd">Colour by</div>' + (pane.topoModes || []).map(([k, label]) =>
+        `<button data-mode="${k}"><span class="tick">${k === cur ? '✓' : ''}</span>${label}</button>`).join('');
+    const r = btn.getBoundingClientRect(), pr = pane.el.getBoundingClientRect();
+    m.style.top = (r.bottom - pr.top + 2) + 'px';
+    m.classList.add('show');
+    m.style.left = Math.max(4, Math.min(r.left - pr.left, pr.width - m.offsetWidth - 4)) + 'px';
 }
 
 /**
@@ -456,6 +514,7 @@ export async function openSldView() {
         + `<button data-cmd="route" title="Route wires square around symbols: the selected wires, or the wires of the selected elements, or all wires when nothing is selected (one undo step)">${ICON.route}</button>`
         + `<button data-cmd="fault" title="Short circuit at the selected buses: opens Short Circuit on User Selection with them ticked">${ICON.fault}</button>`
         + `<button data-cmd="boxes" title="Show or hide the result boxes (the same as View › Result Boxes; saved with the page)">${ICON.boxes}</button>`
+        + `<button data-cmd="topo" title="Colour by: voltage level, island, or energised / de-energised, worked out from the connections">${ICON.topo}</button>`
         + `<button data-cmd="checks" title="Connectivity checks: unconnected elements, islands with no source, lines between buses of different voltage">${ICON.checks}<span class="sldv-badge" hidden></span></button>`
         + `<button data-cmd="del" title="Delete the selection with its wires (Delete)">${ICON.del}</button>`
         + `<button data-cmd="undo" title="Undo (Ctrl+Z)">${ICON.undo}</button>`
@@ -496,6 +555,7 @@ export async function openSldView() {
     }
     pane.sourceName = view.source.name;
     const checks = setupChecks(pane, view, ui);
+    setupTopo(pane, view);
     const flow = attachFlowResults(view);
     pane.flow = flow;
     // the Result boxes button follows View › Result Boxes, whichever side changes it
@@ -532,6 +592,7 @@ export async function openSldView() {
         }
         else if (cmd === 'align') toggleAlignMenu(pane, view, b);
         else if (cmd === 'checks') checks.toggleList();
+        else if (cmd === 'topo') toggleTopoMenu(pane, view, b);
         else if (cmd === 'fault') faultOnSelection(ui, pane);
         else if (cmd === 'full' || cmd === 'side') setFull(cmd === 'full');
         else if (cmd === 'copilot' && window.electrisimCopilotToggle) window.electrisimCopilotToggle();
