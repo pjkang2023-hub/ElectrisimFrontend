@@ -22,6 +22,7 @@ const STORE_FULL = 'electrisim.sldView.full';
 /** Full window unless this browser chose the old canvas ('0'): the default start. */
 const fullSaved = () => { try { return localStorage.getItem(STORE_FULL) !== '0'; } catch (e) { return true; } };
 const saveFull = (on) => { try { localStorage.setItem(STORE_FULL, on ? '1' : '0'); } catch (e) { /* storage blocked */ } };
+import { setupLayers, LAYERS_CSS } from './layers.js';
 import { attachFlowResults } from './flowResults.js';   // also keeps the last load flow result from startup
 
 let pane = null;
@@ -159,6 +160,7 @@ const ICON = {
     dH: '<svg viewBox="0 0 16 16"><path d="M1.5 2v12M14.5 2v12"/><rect x="6" y="4" width="4" height="8"/></svg>',
     dV: '<svg viewBox="0 0 16 16"><path d="M2 1.5h12M2 14.5h12"/><rect x="4" y="6" width="8" height="4"/></svg>',
     checks: '<svg viewBox="0 0 16 16"><path d="M8 1.5l6.5 12h-13z"/><path d="M8 6v3.5M8 11.5v.5"/></svg>',
+    layers: '<svg viewBox="0 0 16 16"><path d="M8 2l6 3-6 3-6-3z"/><path d="M2 8l6 3 6-3"/><path d="M2 11l6 3 6-3"/></svg>',
     topo: '<svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h5M9 8h5M2 12h12"/><path d="M7 8h2" stroke-dasharray="1 1"/></svg>',
     redo: '<svg viewBox="0 0 16 16"><path d="M11 3l3 3-3 3M14 6H6.5a4 4 0 0 0 0 8H9"/></svg>',
 };
@@ -512,7 +514,7 @@ export async function openSldView() {
     if (!document.getElementById('sldv-css')) {
         const s = document.createElement('style');
         s.id = 'sldv-css';
-        s.textContent = CSS;
+        s.textContent = CSS + LAYERS_CSS;
         document.head.appendChild(s);
     }
     const el = document.createElement('div');
@@ -537,6 +539,7 @@ export async function openSldView() {
         + `<button data-cmd="route" title="Route wires square around symbols: the selected wires, or the wires of the selected elements, or all wires when nothing is selected (one undo step)">${ICON.route}</button>`
         + `<button data-cmd="fault" title="Short circuit at the selected buses: opens Short Circuit on User Selection with them ticked">${ICON.fault}</button>`
         + `<button data-cmd="boxes" title="Show or hide the result boxes (the same as View › Result Boxes; saved with the page)">${ICON.boxes}</button>`
+        + `<button data-cmd="layers" title="Layers: show, hide or lock them, choose where new elements go, move the selection (saved with the drawing)">${ICON.layers}</button>`
         + `<button data-cmd="topo" title="Colour by: voltage level, island, or energised / de-energised, worked out from the connections">${ICON.topo}</button>`
         + `<button data-cmd="checks" title="Connectivity checks: unconnected elements, islands with no source, lines between buses of different voltage">${ICON.checks}<span class="sldv-badge" hidden></span></button>`
         + `<button data-cmd="del" title="Delete the selection with its wires (Delete)">${ICON.del}</button>`
@@ -581,6 +584,7 @@ export async function openSldView() {
     pane.sourceName = view.source.name;
     const checks = setupChecks(pane, view, ui);
     setupTopo(pane, view);
+    const layersPanel = setupLayers(pane, view, ui);
     const flow = attachFlowResults(view);
     pane.flow = flow;
     // the Result boxes button follows View › Result Boxes, whichever side changes it
@@ -616,7 +620,8 @@ export async function openSldView() {
             pane.status.textContent = n ? `Flipped ${n} symbol${n === 1 ? '' : 's'}` : 'Select symbols to flip (bus bars do not flip)';
         }
         else if (cmd === 'align') toggleAlignMenu(pane, view, b);
-        else if (cmd === 'checks') checks.toggleList();
+        else if (cmd === 'checks') { layersPanel.toggle(false); checks.toggleList(); }
+        else if (cmd === 'layers') { checks.toggleList(false); layersPanel.toggle(); }
         else if (cmd === 'topo') toggleTopoMenu(pane, view, b);
         else if (cmd === 'fault') faultOnSelection(ui, pane);
         else if (cmd === 'full' || cmd === 'side') setFull(cmd === 'full');

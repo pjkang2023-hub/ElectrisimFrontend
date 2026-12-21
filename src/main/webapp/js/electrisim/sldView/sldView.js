@@ -448,7 +448,9 @@ export class SldView {
         const changes = (edit && edit.changes) || [];
         if (!this._pending) this._pending = { full: false, cells: new Set() };
         for (const ch of changes) {
-            if (ch instanceof mxRootChange || ch instanceof mxChildChange || changes.length > 300) {
+            // a layer shown, hidden, locked or renamed: everything on it changes
+            if (ch instanceof mxRootChange || ch instanceof mxChildChange || changes.length > 300
+                || (ch.cell && this.model.getParent(ch.cell) === this.model.getRoot())) {
                 this._pending.full = true;
                 break;
             }
@@ -587,7 +589,16 @@ export class SldView {
     cellOf(target) {
         const g = target && target.closest && target.closest('.sldv-item');
         if (!g) return null;
-        return this.model.getCell(g.getAttribute('data-id'));
+        const cell = this.model.getCell(g.getAttribute('data-id'));
+        return cell && !this.isLocked(cell) ? cell : null;
+    }
+
+    /** On a locked layer (or locked itself): drawn, but not selected or moved here (draw.io's locked=1 style). */
+    isLocked(cell) {
+        for (let c = cell; c && c !== this.model.getRoot(); c = this.model.getParent(c)) {
+            if (/(?:^|;)\s*locked=1(?:;|$)/.test(String(c.style || ''))) return true;
+        }
+        return false;
     }
 
     // ---------- input ----------
@@ -819,7 +830,7 @@ export class SldView {
                 if (!ps.every((p) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h)) continue;
             } else if (!(x0 >= b.x && y0 >= b.y && x1 <= b.x + b.w && y1 <= b.y + b.h)) continue;
             const c = this.model.getCell(it.id);
-            if (c) cells.push(c);
+            if (c && !this.isLocked(c)) cells.push(c);
         }
         if (add) this.graph.addSelectionCells(cells);
         else this.graph.setSelectionCells(cells);
