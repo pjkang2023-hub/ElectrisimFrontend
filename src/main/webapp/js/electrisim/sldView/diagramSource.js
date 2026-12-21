@@ -126,10 +126,10 @@ export class PrimaryDiagramSource {
         for (const ch of this.model.getChildren(cell) || []) {
             if (!this.model.isVertex(ch)) continue;
             const t = shapeOf(ch);
-            if (t && t !== 'Result') continue;          // nested elements are not drawn as text
+            if (t && t !== 'Result' && t !== 'FaultMarker') continue;   // nested elements are not drawn as text
             const cb = this.bounds(ch);
             children.push({
-                kind: t === 'Result' ? 'result' : 'label',
+                kind: t === 'Result' ? 'result' : (t === 'FaultMarker' ? 'fault' : 'label'),
                 id: ch.id,
                 cell: ch,
                 x: cb.x, y: cb.y, w: cb.w, h: cb.h,

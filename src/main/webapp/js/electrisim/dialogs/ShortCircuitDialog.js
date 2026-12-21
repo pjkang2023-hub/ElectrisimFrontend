@@ -33,6 +33,9 @@ export class ShortCircuitDialog extends Dialog {
 
         this.ui = editorUi || window.App?.main?.editor?.editorUi;
         this.graph = this.ui?.editor?.graph;
+        // One-shot request from the new SLD view's "Fault at the selected buses": open on User Selection.
+        this.preferSelection = !!window.__electrisimScFaultOnSelection;
+        window.__electrisimScFaultOnSelection = false;
 
         this.pandapowerParameters = [
             {
@@ -541,6 +544,7 @@ export class ShortCircuitDialog extends Dialog {
             radio.name = param.id;
             radio.value = option.value;
             radio.checked = option.default || false;
+            if (param.id === 'fault_bus_mode' && this.preferSelection) radio.checked = option.value === 'selection';
             radio.id = `${param.id}_${index}`;
             Object.assign(radio.style, {
                 width: '16px',

@@ -99,6 +99,7 @@ const CSS = `
 `;
 
 const ICON = {
+    fault: '<svg viewBox="0 0 16 16"><path d="M9 1.5L3.5 9h3.5L5.5 14.5 12.5 6.5H9L10.5 1.5z"/></svg>',
     boxes: '<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="9" rx="1"/><path d="M4.5 6h7M4.5 8.5h5"/></svg>',
     fit: '<svg viewBox="0 0 16 16"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>',
     zin: '<svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14M5 7h4M7 5v4"/></svg>',
@@ -250,6 +251,21 @@ function appFace(glyph, family, label) {
  * Pop up one of the app's own menus (Simulate is 'insert', Site is 'electrisimSite') under a button:
  * the same entries, windows and study code as the main toolbar, the way Toolbar.addMenuHandler shows them.
  */
+/** Short circuit at the buses selected in the view (or the buses of the selected items). */
+async function faultOnSelection(ui, pane) {
+    const { getSelectedDiagramBusbars } = await import('../utils/scFaultBuses.js');
+    const buses = getSelectedDiagramBusbars(ui.editor.graph);
+    if (!buses.length) {
+        pane.status.textContent = 'Select one or more buses for the fault, then press the fault button';
+        return;
+    }
+    const a = ui.actions.get('shortCircuitCalculation');
+    if (!a) return;
+    window.__electrisimScFaultOnSelection = true;
+    pane.status.textContent = `Short circuit at ${buses.length === 1 ? buses[0].label : buses.length + ' buses'}`;
+    try { await a.funct(); } finally { setTimeout(() => { window.__electrisimScFaultOnSelection = false; }, 2000); }
+}
+
 function showAppMenu(ui, name, btn, ev) {
     const m = ui.menus && ui.menus.get(name);
     if (!m) return;
@@ -353,6 +369,7 @@ export async function openSldView() {
         + `<button data-cmd="flipV" title="Flip the selected symbols top to bottom (V)">${ICON.flipV}</button>`
         + `<button data-cmd="align" title="Align or distribute the selected elements">${ICON.align}</button>`
         + `<button data-cmd="route" title="Route wires square around symbols: the selected wires, or the wires of the selected elements, or all wires when nothing is selected (one undo step)">${ICON.route}</button>`
+        + `<button data-cmd="fault" title="Short circuit at the selected buses: opens Short Circuit on User Selection with them ticked">${ICON.fault}</button>`
         + `<button data-cmd="boxes" title="Show or hide the result boxes (the same as View › Result Boxes; saved with the page)">${ICON.boxes}</button>`
         + `<button data-cmd="checks" title="Connectivity checks: unconnected elements, islands with no source, lines between buses of different voltage">${ICON.checks}<span class="sldv-badge" hidden></span></button>`
         + `<button data-cmd="del" title="Delete the selection with its wires (Delete)">${ICON.del}</button>`
@@ -426,6 +443,7 @@ export async function openSldView() {
         }
         else if (cmd === 'align') toggleAlignMenu(pane, view, b);
         else if (cmd === 'checks') checks.toggleList();
+        else if (cmd === 'fault') faultOnSelection(ui, pane);
         else if (cmd === 'boxes') {
             const a = ui.actions.get('resultBoxes');
             if (a) { a.funct(); syncBoxes(); pane.status.textContent = a.isSelected() ? 'Result boxes shown' : 'Result boxes hidden'; }
