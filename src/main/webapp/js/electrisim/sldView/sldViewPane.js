@@ -10,6 +10,8 @@
  * canvas, its sidebar and format panel are covered, the menu bar, toolbar and page tabs stay. The
  * old canvas stays loaded underneath, so every dialog and study works as before. The choice is
  * remembered in this browser; the pane's close button goes back to the old canvas.
+ * In full-window mode the old toolbar row is hidden too (the pane's bar has zoom, undo, delete,
+ * Simulate and Site) and the pane moves up into its space; its Copilot button moves to the pane.
  */
 
 const PANE_MIN = 260;
@@ -26,7 +28,7 @@ const CSS = `
   font:12px Inter,'Segoe UI',Roboto,Arial,sans-serif;color:#1f2328;min-width:${PANE_MIN}px}
 .sldv-split{position:absolute;left:-4px;top:0;bottom:0;width:8px;cursor:col-resize;z-index:3}
 .sldv-split:hover,.sldv-split.drag{background:rgba(9,105,218,.25)}
-.sldv-pane.full{z-index:6;border-left:0;border-top:1px solid #d0d7de}
+.sldv-pane.full{z-index:5;border-left:0;border-top:1px solid #d0d7de}
 .sldv-pane.full .sldv-split{display:none}
 .sldv-pane .sldv-full-only{display:none}
 .sldv-pane.full .sldv-full-only{display:inline-flex}
@@ -80,6 +82,8 @@ const CSS = `
 .sldv-bar button.app img{width:15px!important;height:15px!important}
 .sldv-bar button.app.sim{background:#82b120}
 .sldv-bar button.app.site{background:#4a5568}
+.sldv-bar button.app.copilot{background:#5b4bb7;padding:0 9px}
+.sldv-bar button.app.copilot::after{display:none}
 .sldv-bar button.app:hover{filter:brightness(1.08);border-color:transparent}
 .sldv-bar button.app::after{content:'';display:inline-block;margin-left:5px;border:4px solid transparent;border-top-color:#fff;vertical-align:-2px}
 .sldv-bar .sep{width:1px;height:18px;background:#d0d7de;margin:0 3px}
@@ -324,15 +328,20 @@ function layout(ui) {
         dc.style.right = baseRight + 'px';
         if (ui.tabContainer) ui.tabContainer.style.right = dc.style.right;
         pane.appliedWidth = 0;
+        const tb = ui.toolbarContainer;
+        let top = dc.style.top || dc.offsetTop + 'px';
+        if (tb && tb.style.top) { top = tb.style.top; tb.style.display = 'none'; }   // the pane's bar replaces the old row
         Object.assign(pane.el.style, {
-            top: dc.style.top || dc.offsetTop + 'px',
+            top,
             bottom: dc.style.bottom || '0px',         // the page tabs stay in view below
             left: '0px', right: '0px', width: 'auto', height: '',
         });
         ui.editor.graph.sizeDidChange();
+        if (window.electrisimCopilotPlace) window.electrisimCopilotPlace();   // Copilot sits below the bar
         return;
     }
     pane.el.style.left = '';
+    if (showOldToolbar(ui) && window.electrisimCopilotPlace) window.electrisimCopilotPlace();
     const total = (dc.parentNode || document.body).clientWidth;
     const maxW = Math.max(PANE_MIN, total - baseRight - px(dc.style.left) - 200);
     pane.width = Math.min(Math.max(pane.width, PANE_MIN), maxW);
@@ -347,6 +356,12 @@ function layout(ui) {
     });
     if (dc.style.height && !dc.style.bottom) pane.el.style.height = dc.style.height;
     ui.editor.graph.sizeDidChange();
+}
+
+/** Bring back the old toolbar row hidden by full-window mode. */
+function showOldToolbar(ui) {
+    if (ui.toolbarContainer && ui.toolbarContainer.style.display === 'none') { ui.toolbarContainer.style.display = ''; return true; }
+    return false;
 }
 
 function hookRefresh(ui) {
@@ -389,6 +404,7 @@ export async function openSldView() {
         + '<span class="sldv-title">New SLD view<small>same model</small></span>'
         + `<button data-cmd="simulate" class="app sim" title="Simulate: run a study (load flow, short circuit, dynamics, ...). Results show in both views.">${appFace('steady', 'steady', 'Simulate')}</button>`
         + `<button data-cmd="site" class="app site" title="Site: operating state, design check and protection settings from an mgtwin Site">${appFace('site', 'site', 'Site')}</button>`
+        + (window.electrisimCopilotToggle ? `<button data-cmd="copilot" class="app copilot sldv-full-only" title="Copilot: ask about Electrisim and your diagram (F1)">Copilot</button>` : '')
         + '<span class="sep"></span>'
         + '<input class="sldv-find" type="search" placeholder="Find element" title="Find an element by name and centre it">'
         + `<button data-cmd="fit" title="Fit to window (F, or double-click the background)">${ICON.fit}</button>`
@@ -478,6 +494,7 @@ export async function openSldView() {
         else if (cmd === 'checks') checks.toggleList();
         else if (cmd === 'fault') faultOnSelection(ui, pane);
         else if (cmd === 'full' || cmd === 'side') setFull(cmd === 'full');
+        else if (cmd === 'copilot' && window.electrisimCopilotToggle) window.electrisimCopilotToggle();
         else if (cmd === 'boxes') {
             const a = ui.actions.get('resultBoxes');
             if (a) { a.funct(); syncBoxes(); pane.status.textContent = a.isSelected() ? 'Result boxes shown' : 'Result boxes hidden'; }
@@ -557,6 +574,7 @@ export function closeSldView() {
     const ui = editorUi();
     if (!pane || !ui) return;
     if (pane.full) saveFull(false);       // closing is the way back to the old canvas
+    const shown = showOldToolbar(ui);
     if (pane.view) pane.view.destroy();
     if (pane.unhookSel) pane.unhookSel();
     if (pane.unhookRoot) pane.unhookRoot();
@@ -569,6 +587,7 @@ export function closeSldView() {
     pane.el.remove();
     pane = null;
     ui.editor.graph.sizeDidChange();
+    if (shown && window.electrisimCopilotPlace) window.electrisimCopilotPlace();
 }
 
 export function isSldViewOpen() {
