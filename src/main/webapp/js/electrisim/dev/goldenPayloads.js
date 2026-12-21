@@ -137,12 +137,13 @@ export async function capturePayload(ui, action, timeoutMs = 60000) {
  * Returns { "<file>__<study>": "saved" | error text }.
  */
 export async function captureGolden({ set = 'baseline', files = DEFAULT_FILES, studies = DEFAULT_STUDIES,
-    receiver = 'http://127.0.0.1:5599' } = {}) {
+    receiver = 'http://127.0.0.1:5599', afterOpen = null } = {}) {
     const ui = window.App?._editorUi;
     if (!ui) throw new Error('editor not ready');
     const report = {};
     for (const file of files) {
         try { await openDiagram(ui, file, receiver); } catch (e) { report[file] = 'open failed: ' + e.message; continue; }
+        if (afterOpen) await afterOpen(ui, file);   // e.g. change a drawing-only setting, to show the requests do not move
         for (const study of studies) {
             const key = file.replace(/^specs:/, 'specs/').replace(/[\\/]/g, '_').replace(/\.drawio$/, '') + '__' + study;
             const got = await capturePayload(ui, study);

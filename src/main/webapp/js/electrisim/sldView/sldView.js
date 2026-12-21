@@ -14,6 +14,7 @@ import { IEC_SYMBOLS } from '../sldStyle.js';
 import { portsFor, portPoint, busPort, busPortInLine, checkConnection } from './ports.js';
 import { placeTexts } from './declutter.js';
 import { decorateWires } from './wireDecor.js';
+import { readSymbolSet, symbolFile } from './symbolSet.js';
 import { computeTopology, paintTopology } from './topology.js';
 import { createElement, connectEnds, runAction, pasteAt, deleteSelection } from './authoring.js';
 import { routeMode, autoWiresOf, wiresForRouteCommand, routeWires, dragSegment, storeRoute } from './router.js';
@@ -262,7 +263,7 @@ export class SldView {
             body = `<rect class="hit" x="${f1(x)}" y="${f1(cy - 5)}" width="${f1(w)}" height="10"/>`
                 + `<line class="bus" x1="${f1(x)}" y1="${f1(cy)}" x2="${f1(x + w)}" y2="${f1(cy)}" stroke="${esc(stroke)}"/>`;
         } else {
-            const href = symbolHref(item);
+            const href = symbolFile(symbolHref(item), this.symbolSet, item);   // ports go by the IEC file (same frame)
             body = `<rect class="hit" x="${f1(x)}" y="${f1(y)}" width="${f1(w)}" height="${f1(h)}"/>`;
             const sym = href ? this.useSymbol(href) : null;
             if (!href && CONTROLS[item.type]) {
@@ -343,6 +344,10 @@ export class SldView {
     /** Redraw everything from the source. */
     rebuild() {
         const t0 = performance.now();
+        const set = readSymbolSet(this.model);
+        const setChanged = this.symbolSet !== undefined && set !== this.symbolSet;
+        this.symbolSet = set;
+        if (setChanged && this.onSymbolSet) this.onSymbolSet(set);
         this.wireLayer.textContent = '';
         this.elementLayer.textContent = '';
         this.nodes.clear();
@@ -464,6 +469,7 @@ export class SldView {
         for (const ch of changes) {
             // a layer shown, hidden, locked or renamed: everything on it changes
             if (ch instanceof mxRootChange || ch instanceof mxChildChange || changes.length > 300
+                || ch.cell === this.model.getRoot()   // diagram settings kept on the root (symbol set)
                 || (ch.cell && this.model.getParent(ch.cell) === this.model.getRoot())) {
                 this._pending.full = true;
                 break;
