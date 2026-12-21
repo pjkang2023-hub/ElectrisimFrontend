@@ -59,6 +59,13 @@ const CSS = `
   font-size:11px;line-height:1.35;pointer-events:none;z-index:5;box-shadow:0 2px 6px rgba(0,0,0,.2)}
 .sldv-tip.show{display:block}
 .sldv-tip.ok{background:#1a7f37}
+.sldv-bar button.app{width:auto;height:24px;padding:0 9px 0 7px;color:#fff;font:600 12px system-ui,sans-serif;white-space:nowrap}
+.sldv-bar button.app img{width:15px!important;height:15px!important}
+.sldv-bar button.app.sim{background:#82b120}
+.sldv-bar button.app.site{background:#4a5568}
+.sldv-bar button.app:hover{filter:brightness(1.08);border-color:transparent}
+.sldv-bar button.app::after{content:'';display:inline-block;margin-left:5px;border:4px solid transparent;border-top-color:#fff;vertical-align:-2px}
+.sldv-bar .sep{width:1px;height:18px;background:#d0d7de;margin:0 3px}
 .sldv-bar button.on{background:#ddf4ff;border-color:#54aeff}
 .sldv-check circle{stroke:#fff}
 .sldv-check.warn circle{fill:#bf8700}
@@ -230,6 +237,38 @@ function escHtml(s) {
     return String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 }
 
+/** A toolbar button face: the main toolbar's icon and label (electrisim/studyMenu.js), else the label. */
+function appFace(glyph, family, label) {
+    return typeof window.electrisimToolbarFace === 'function' ? window.electrisimToolbarFace(glyph, family, label) : label;
+}
+
+/**
+ * Pop up one of the app's own menus (Simulate is 'insert', Site is 'electrisimSite') under a button:
+ * the same entries, windows and study code as the main toolbar, the way Toolbar.addMenuHandler shows them.
+ */
+function showAppMenu(ui, name, btn, ev) {
+    const m = ui.menus && ui.menus.get(name);
+    if (!m) return;
+    ui.editor.graph.popupMenuHandler.hideMenu();
+    if (ui.currentMenu) ui.hideCurrentMenu();
+    const menu = new mxPopupMenu((menuObj, parent) => m.funct(menuObj, parent));
+    menu.div.className += ' geToolbarMenu';
+    menu.showDisabled = true;
+    menu.labels = true;
+    menu.autoExpand = true;
+    const off = mxUtils.getOffset(btn);
+    menu.popup(off.x, off.y + btn.offsetHeight, null, ev);
+    ui.setCurrentMenu(menu, btn);
+    menu.hideMenu = function () {
+        mxPopupMenu.prototype.hideMenu.apply(menu, arguments);
+        ui.resetCurrentMenu();
+        menu.destroy();
+    };
+    // keep the menu on screen when the button is near the right edge
+    const r = menu.div.getBoundingClientRect();
+    if (r.right > window.innerWidth - 4) menu.div.style.left = Math.max(4, window.innerWidth - r.width - 4) + 'px';
+}
+
 function editorUi() {
     return window.App && window.App._editorUi;
 }
@@ -298,6 +337,9 @@ export async function openSldView() {
         + '<div class="sldv-bar">'
         + `<button data-cmd="pal" class="on" title="Show or hide the palette: drag an element onto the view, or click it and then click where it goes">${ICON.pal}</button>`
         + '<span class="sldv-title">New SLD view<small>same model</small></span>'
+        + `<button data-cmd="simulate" class="app sim" title="Simulate: run a study (load flow, short circuit, dynamics, ...). Results show in both views.">${appFace('steady', 'steady', 'Simulate')}</button>`
+        + `<button data-cmd="site" class="app site" title="Site: operating state, design check and protection settings from an mgtwin Site">${appFace('site', 'site', 'Site')}</button>`
+        + '<span class="sep"></span>'
         + '<input class="sldv-find" type="search" placeholder="Find element" title="Find an element by name and centre it">'
         + `<button data-cmd="fit" title="Fit to window (F, or double-click the background)">${ICON.fit}</button>`
         + `<button data-cmd="zin" title="Zoom in (+)">${ICON.zin}</button>`
@@ -355,7 +397,7 @@ export async function openSldView() {
         if (!b) return;
         const cmd = b.getAttribute('data-cmd');
         // Keys (Ctrl+Z, Delete, R ...) go to the view, not to the button just clicked.
-        if (cmd !== 'close') setTimeout(() => view.svg && view.svg.focus({ preventScroll: true }), 0);
+        if (cmd !== 'close' && cmd !== 'simulate' && cmd !== 'site') setTimeout(() => view.svg && view.svg.focus({ preventScroll: true }), 0);
         if (cmd === 'fit') view.fit();
         else if (cmd === 'zin') view.zoom(1.25);
         else if (cmd === 'zout') view.zoom(0.8);
@@ -367,6 +409,8 @@ export async function openSldView() {
         }
         else if (cmd === 'align') toggleAlignMenu(pane, view, b);
         else if (cmd === 'checks') checks.toggleList();
+        else if (cmd === 'simulate') showAppMenu(ui, 'insert', b, ev);
+        else if (cmd === 'site') showAppMenu(ui, 'electrisimSite', b, ev);
         else if (cmd === 'route') { const n = view.routeSelection(); pane.status.textContent = n ? `Routed ${n} wire${n === 1 ? '' : 's'} (Ctrl+Z undoes it)` : 'No wires to route'; }
         else if (cmd === 'undo') ui.actions.get('undo').funct();
         else if (cmd === 'redo') ui.actions.get('redo').funct();
