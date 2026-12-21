@@ -24,6 +24,7 @@ const fullSaved = () => { try { return localStorage.getItem(STORE_FULL) !== '0';
 const saveFull = (on) => { try { localStorage.setItem(STORE_FULL, on ? '1' : '0'); } catch (e) { /* storage blocked */ } };
 import { writeSymbolSet } from './symbolSet.js';
 import * as subs from './subDiagrams.js';
+import * as macros from './macros.js';
 import { setupLayers, LAYERS_CSS } from './layers.js';
 import { attachFlowResults } from './flowResults.js';   // also keeps the last load flow result from startup
 
@@ -44,6 +45,8 @@ const CSS = `
 .sldv-title small{font-weight:400;color:#57606a;margin-left:6px}
 .sldv-bar button.diag{width:auto;max-width:170px;padding:0 6px;font:600 11px/1 system-ui,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sldv-bar button.diag::after{content:' ▾';font-weight:400;color:#57606a}
+.sldv-bar button.rec{color:#cf222e;background:#ffebe9;border-color:#ff818266}
+.sldv-bar button.rec svg circle{fill:#cf222e}
 .sldv-bar button.sym-set{width:auto;min-width:34px;padding:0 4px;font:600 10.5px/1 system-ui,sans-serif;letter-spacing:.02em}
 .sldv-bar button{border:1px solid transparent;background:none;border-radius:4px;width:26px;height:24px;padding:0;cursor:pointer;color:#1f2328;
   display:inline-flex;align-items:center;justify-content:center}
@@ -165,6 +168,7 @@ const ICON = {
     dH: '<svg viewBox="0 0 16 16"><path d="M1.5 2v12M14.5 2v12"/><rect x="6" y="4" width="4" height="8"/></svg>',
     dV: '<svg viewBox="0 0 16 16"><path d="M2 1.5h12M2 14.5h12"/><rect x="4" y="6" width="8" height="4"/></svg>',
     checks: '<svg viewBox="0 0 16 16"><path d="M8 1.5l6.5 12h-13z"/><path d="M8 6v3.5M8 11.5v.5"/></svg>',
+    macro: '<svg viewBox="0 0 16 16"><circle cx="4" cy="8" r="2.2"/><path d="M8.5 4.5l5 3.5-5 3.5z"/></svg>',
     layers: '<svg viewBox="0 0 16 16"><path d="M8 2l6 3-6 3-6-3z"/><path d="M2 8l6 3 6-3"/><path d="M2 11l6 3 6-3"/></svg>',
     topo: '<svg viewBox="0 0 16 16"><path d="M2 4h12M2 8h5M9 8h5M2 12h12"/><path d="M7 8h2" stroke-dasharray="1 1"/></svg>',
     redo: '<svg viewBox="0 0 16 16"><path d="M11 3l3 3-3 3M14 6H6.5a4 4 0 0 0 0 8H9"/></svg>',
@@ -250,6 +254,71 @@ function selectedNet(view) {
         if (n && !out.includes(n)) out.push(n);
     }
     return out;
+}
+
+/** Macros menu: record around the selected element, stop and save, run a saved macro on the selection, remove one. */
+function toggleMacroMenu(ui, pane, view, btn) {
+    let m = pane.el.querySelector('.sldv-menu.macros');
+    const say = (t) => { setTimeout(() => { pane.status.textContent = t; }, 0); };   // after the selection's own status update
+    const setRec = (rec) => { pane.recording = rec; btn.classList.toggle('rec', !!rec); };
+    if (!m) {
+        m = document.createElement('div');
+        m.className = 'sldv-menu macros';
+        pane.el.appendChild(m);
+        m.addEventListener('click', (ev) => {
+            const b = ev.target.closest('button');
+            if (!b) return;
+            m.classList.remove('show');
+            const act = b.getAttribute('data-act'), name = b.getAttribute('data-name');
+            if (act === 'record') {
+                if (view.subOnly('Record macros')) return;
+                const sel = view.graph.getSelectionCells().map((c) => view.topLevel(c)).filter((c) => c && view.model.isVertex(c) && /shapeELXXX=/.test(String(c.style || '')));
+                if (sel.length !== 1) { say('Select one element to record around (a bus, a transformer ...), then Record'); return; }
+                setRec(macros.startRecording(view, sel[0]));
+                say(`Recording around ${sel[0].value && sel[0].value.getAttribute ? (sel[0].value.getAttribute('name') || pane.recording.type) : pane.recording.type}: add elements, wire them, change data; then Macros › Stop and save`);
+            } else if (act === 'stop' && pane.recording) {
+                const rec = pane.recording;
+                askName(ui, 'Macro name', 'My macro', 'Save', (nm) => {
+                    const r = macros.stopRecording(view, rec, nm);
+                    setRec(null);
+                    if (!r.ok) { say(r.reason); return; }
+                    const mm = r.macro;
+                    say(`Saved the macro "${nm}" for ${mm.type}: ${mm.n} element${mm.n === 1 ? '' : 's'} and ${mm.wires} wire${mm.wires === 1 ? '' : 's'} added, ${mm.sets.length} data change${mm.sets.length === 1 ? '' : 's'}`
+                        + (r.outside ? ` (${r.outside} change${r.outside === 1 ? '' : 's'} outside the anchor's bay left out)` : '') + ' (kept in this browser)');
+                });
+            } else if (act === 'cancel') {
+                setRec(null);
+                say('Recording cancelled; your edits stay as they are (Ctrl+Z undoes them)');
+            } else if (act === 'run') {
+                if (view.subOnly('Run macros')) return;
+                const mac = macros.listMacros().find((x) => x.name === name);
+                if (!mac) return;
+                const r = macros.runMacro(view, mac);
+                say(r.ok ? `Ran "${name}" on ${r.targets} ${mac.type}${r.targets === 1 ? '' : 's'}: ${r.placed} element${r.placed === 1 ? '' : 's'} added, ${r.changed} value${r.changed === 1 ? '' : 's'} set (one undo step)` : r.reason);
+            } else if (act === 'remove') {
+                macros.removeMacro(name);
+                say(`Removed the macro "${name}"`);
+            }
+            setTimeout(() => view.svg && view.svg.focus({ preventScroll: true }), 0);
+        });
+        document.addEventListener('pointerdown', (ev) => { if (!m.contains(ev.target) && !ev.target.closest('[data-cmd="macros"]')) m.classList.remove('show'); }, true);
+    }
+    if (m.classList.contains('show')) { m.classList.remove('show'); return; }
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const list = macros.listMacros();
+    let h = '<div class="hd">Macros</div>';
+    h += pane.recording
+        ? '<button data-act="stop"><span class="tick">■</span>Stop and save…</button><button data-act="cancel"><span class="tick"></span>Cancel recording</button>'
+        : '<button data-act="record"><span class="tick" style="color:#cf222e">●</span>Record around the selected element</button>';
+    if (list.length) {
+        h += '<hr><div class="hd">Run on the selection</div>' + list.map((x) => `<div style="display:flex"><button data-act="run" data-name="${esc(x.name)}" title="${esc(`For ${x.type}: adds ${x.n} element(s), ${x.wires} wire(s); ${x.sets.length} data change(s)`)}"><span class="tick"></span>${esc(x.name)} <span style="color:#57606a">(${esc(x.type)})</span></button>`
+            + `<button data-act="remove" data-name="${esc(x.name)}" title="Remove this macro" style="width:auto;color:#57606a">✕</button></div>`).join('');
+    }
+    m.innerHTML = h;
+    const r = btn.getBoundingClientRect(), pr = pane.el.getBoundingClientRect();
+    m.style.top = (r.bottom - pr.top + 2) + 'px';
+    m.classList.add('show');
+    m.style.left = Math.max(4, Math.min(r.left - pr.left, pr.width - m.offsetWidth - 4)) + 'px';
 }
 
 /** Diagrams menu: switch diagram, make one from the selection, show the selection in one, rename, delete. */
@@ -626,6 +695,7 @@ export async function openSldView() {
         + `<button data-cmd="fault" title="Short circuit at the selected buses: opens Short Circuit on User Selection with them ticked">${ICON.fault}</button>`
         + `<button data-cmd="boxes" title="Show or hide the result boxes (the same as View › Result Boxes; saved with the page)">${ICON.boxes}</button>`
         + `<button data-cmd="layers" title="Layers: show, hide or lock them, choose where new elements go, move the selection (saved with the drawing)">${ICON.layers}</button>`
+        + `<button data-cmd="macros" title="Macros: record edits around a selected element (elements you add, data you change on it and its bay), then run them on other elements of that type">${ICON.macro}</button>`
         + `<button data-cmd="diagrams" class="diag" title="Diagrams: Diagram 1 is the network as drawn; further diagrams show parts of the same network (a substation, a feeder) with their own layout. Edits to data show in every diagram.">Diagram 1</button>`
         + `<button data-cmd="symset" class="sym-set" title="Symbols: IEC 60617 or ANSI / IEEE 315 (drawing only; saved with the drawing, one undo step)">IEC</button>`
         + `<button data-cmd="topo" title="Colour by: voltage level, island, or energised / de-energised, worked out from the connections">${ICON.topo}</button>`
@@ -729,6 +799,7 @@ export async function openSldView() {
         else if (cmd === 'layers') { checks.toggleList(false); layersPanel.toggle(); }
         else if (cmd === 'topo') toggleTopoMenu(pane, view, b);
         else if (cmd === 'diagrams') toggleDiagramMenu(ui, pane, view, b);
+        else if (cmd === 'macros') toggleMacroMenu(ui, pane, view, b);
         else if (cmd === 'symset') {
             const next = view.symbolSet === 'ansi' ? 'iec' : 'ansi';
             const model = ui.editor.graph.getModel();
