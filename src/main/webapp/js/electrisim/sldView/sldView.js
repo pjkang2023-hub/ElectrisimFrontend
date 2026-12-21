@@ -13,6 +13,7 @@ import { PrimaryDiagramSource } from './diagramSource.js';
 import { IEC_SYMBOLS } from '../sldStyle.js';
 import { portsFor, portPoint, busPort, busPortInLine, checkConnection } from './ports.js';
 import { placeTexts } from './declutter.js';
+import { decorateWires } from './wireDecor.js';
 import { computeTopology, paintTopology } from './topology.js';
 import { createElement, connectEnds, runAction, pasteAt, deleteSelection } from './authoring.js';
 import { routeMode, autoWiresOf, wiresForRouteCommand, routeWires, dragSegment, storeRoute } from './router.js';
@@ -291,14 +292,18 @@ export class SldView {
             if (!c.visible || !c.text) continue;
             if (c.kind === 'label' && CONTROLS[item.type]) continue;   // drawn in the controller's box
             if (c.kind === 'result') kids += this.resultTag(c);
-            else kids += this.textBlock(c.text, c.x + (c.w || 0) / 2, c.y + (c.h ? c.h / 2 - 6 : -2), 'lbl');
+            else if (c.anchor) {
+                const n = c.text.split('\n').length;
+                kids += this.textBlock(c.text, c.x + (c.anchor === 'end' ? -2 : 2), c.y - n * 5 - 1, 'lbl', c.anchor);
+            } else kids += this.textBlock(c.text, c.x + (c.w || 0) / 2, c.y + (c.h ? c.h / 2 - 6 : -2), 'lbl');
         }
         return `<g class="sldv-item sldv-el" data-id="${esc(item.id)}" data-type="${esc(item.type)}"><g${tfa}>${body}</g>${kids}</g>`;
     }
 
-    textBlock(text, x, y, cls) {
+    textBlock(text, x, y, cls, anchor) {
         const lines = text.split('\n');
-        return `<text class="${cls}" x="${f1(x)}" y="${f1(y + 9)}">`
+        const a = anchor && anchor !== 'middle' ? ` style="text-anchor:${anchor}"` : '';
+        return `<text class="${cls}" x="${f1(x)}" y="${f1(y + 9)}"${a}>`
             + lines.map((l, i) => `<tspan x="${f1(x)}" dy="${i ? 10 : 0}">${esc(l)}</tspan>`).join('') + '</text>';
     }
 
@@ -343,6 +348,7 @@ export class SldView {
         this.nodes.clear();
         this.tiles.clear();
         for (const item of this.source.items()) this.place(item);
+        this.decorate();
         this.lastBuildMs = performance.now() - t0;
         this.applyTransform();
         this.declutter();
@@ -366,6 +372,11 @@ export class SldView {
         if (this.onTopo) this.onTopo(this.topo);
     }
 
+    /** Lanes for wires sharing a run, and arcs where wires cross (wireDecor.js); drawing only. */
+    decorate() {
+        try { decorateWires(this); } catch (e) { console.error('SLD view: wire drawing failed', e); }
+    }
+
     /** Redraw the items standing for these top-level cells, in place. */
     redraw(cells) {
         this.source.invalidate();
@@ -375,6 +386,7 @@ export class SldView {
             const item = this.source.item(cell);
             if (item) this.place(item);
         }
+        this.decorate();
         this.cull();
         this.declutter();
         this.paintTopo();
@@ -407,7 +419,9 @@ export class SldView {
             if (!len) continue;
             const x = parseFloat(t.getAttribute('x')), y = parseFloat(t.getAttribute('y'));
             const w = len * 9 * 0.56;
-            obstacles.push({ x: x - w / 2, y: y - 9, w, h: spans.length * 10 + 2 });   // names are centred
+            const anchor = t.style.textAnchor;   // names are centred, unless set beside their element
+            const left = anchor === 'end' ? x - w : anchor === 'start' ? x : x - w / 2;
+            obstacles.push({ x: left, y: y - 9, w, h: spans.length * 10 + 2 });
         }
         for (const g of tags) {
             g.removeAttribute('transform');
