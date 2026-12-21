@@ -68,7 +68,7 @@ export function runChecks(view) {
             if (!wired) issues.push({ level: 'warn', kind: 'floating', cells: [c], text: `${nameOf(c, t)} has nothing connected` });
             continue;
         }
-        const n = view.nodes.get(c.id);
+        const n = view.nodeOf(c.id);
         const e = n && n.item ? view.endOf(n.item) : null;
         const need = e && e.ports ? e.ports.length : 1;
         if (!wired) issues.push({ level: 'warn', kind: 'floating', cells: [c], text: `${nameOf(c, t)} is not connected` });
@@ -137,7 +137,7 @@ function busTaps(view) {
         for (const atEnd of [false, true]) {
             const bus = model.getTerminal(e, !atEnd);
             if (!bus || !BUS_TYPES.has(typeOf(bus))) continue;
-            const bn = view.nodes.get(bus.id);
+            const bn = view.nodeOf(bus.id);
             if (!bn || (bn.item.rot && bn.item.rot % 180)) continue;
             const P = it.points, p = atEnd ? P[P.length - 1] : P[0], q = atEnd ? P[P.length - 2] : P[1];
             const side = Math.abs(q.y - p.y) > 0.5 ? Math.sign(q.y - p.y) : 0;
@@ -256,7 +256,7 @@ export function drawCheckMarkers(view, issues, layer) {
 
 /** Top-right corner of an element's symbol; the middle of a wire. */
 function markerPoint(view, cell) {
-    const n = view.nodes.get(cell.id);
+    const n = view.nodeOf(cell.id);
     if (!n || !n.item) return null;
     const it = n.item;
     if (it.kind === 'wire') {

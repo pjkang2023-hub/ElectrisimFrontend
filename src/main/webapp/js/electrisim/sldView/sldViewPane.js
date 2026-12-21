@@ -23,6 +23,7 @@ const STORE_FULL = 'electrisim.sldView.full';
 const fullSaved = () => { try { return localStorage.getItem(STORE_FULL) !== '0'; } catch (e) { return true; } };
 const saveFull = (on) => { try { localStorage.setItem(STORE_FULL, on ? '1' : '0'); } catch (e) { /* storage blocked */ } };
 import { writeSymbolSet } from './symbolSet.js';
+import * as subs from './subDiagrams.js';
 import { setupLayers, LAYERS_CSS } from './layers.js';
 import { attachFlowResults } from './flowResults.js';   // also keeps the last load flow result from startup
 
@@ -41,6 +42,8 @@ const CSS = `
 .sldv-bar{display:flex;flex-wrap:wrap;align-items:center;gap:2px;padding:4px 6px;border-bottom:1px solid #d0d7de;background:#f6f8fa;flex:none}
 .sldv-title{font-weight:600;margin-right:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .sldv-title small{font-weight:400;color:#57606a;margin-left:6px}
+.sldv-bar button.diag{width:auto;max-width:170px;padding:0 6px;font:600 11px/1 system-ui,sans-serif;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sldv-bar button.diag::after{content:' ▾';font-weight:400;color:#57606a}
 .sldv-bar button.sym-set{width:auto;min-width:34px;padding:0 4px;font:600 10.5px/1 system-ui,sans-serif;letter-spacing:.02em}
 .sldv-bar button{border:1px solid transparent;background:none;border-radius:4px;width:26px;height:24px;padding:0;cursor:pointer;color:#1f2328;
   display:inline-flex;align-items:center;justify-content:center}
@@ -229,6 +232,87 @@ function saveBay(ui, view, pane) {
     }
 }
 
+/** Ask for a name (the app's own small dialog when there is one). */
+function askName(ui, title, start, verb, done) {
+    const ok = (name) => { name = String(name || '').trim(); if (name) done(name); };
+    if (typeof window.FilenameDialog === 'function') {
+        const dlg = new window.FilenameDialog(ui, start, verb, ok, title);
+        ui.showDialog(dlg.container, 320, 90, true, true);
+        dlg.init();
+    } else ok(window.prompt(title, start));
+}
+
+/** The network cells behind the selection (references stand for their network cells). */
+function selectedNet(view) {
+    const out = [];
+    for (const c of view.graph.getSelectionCells()) {
+        const n = subs.netCellOf(view.model, view.topLevel(c));
+        if (n && !out.includes(n)) out.push(n);
+    }
+    return out;
+}
+
+/** Diagrams menu: switch diagram, make one from the selection, show the selection in one, rename, delete. */
+function toggleDiagramMenu(ui, pane, view, btn) {
+    let m = pane.el.querySelector('.sldv-menu.diags');
+    if (!m) {
+        m = document.createElement('div');
+        m.className = 'sldv-menu diags';
+        pane.el.appendChild(m);
+        m.addEventListener('click', (ev) => {
+            const b = ev.target.closest('button');
+            if (!b) return;
+            m.classList.remove('show');
+            const model = view.model, act = b.getAttribute('data-act'), i = +b.getAttribute('data-i');
+            const layer = subs.listDiagrams(model)[i];
+            const say = (t) => { pane.status.textContent = t; };
+            if (act === 'open') view.setSource(layer ? new subs.SubDiagramSource(view.graph, layer) : null);
+            else if (act === 'new') {
+                const net = selectedNet(view);
+                if (!net.length) { say('Select the elements to show in the new diagram first (wires between them come along)'); return; }
+                askName(ui, 'Diagram name', 'Diagram ' + (subs.listDiagrams(model).length + 2), 'Create', (name) => {
+                    const l = subs.createDiagram(model, name, net);
+                    if (!l) { say('Nothing to show: select elements, not only wires or result boxes'); return; }
+                    view.setSource(new subs.SubDiagramSource(view.graph, l));
+                    say(`New diagram "${name}" with ${(model.getChildren(l) || []).length} elements: arrange it freely, the network is the same (Ctrl+Z removes it)`);
+                });
+            } else if (act === 'add') {
+                const n = subs.addToDiagram(model, layer, selectedNet(view));
+                say(n ? `Added ${n} element${n === 1 ? '' : 's'} to "${subs.diagramName(layer)}"` : `Already all in "${subs.diagramName(layer)}" (or nothing placeable selected)`);
+            } else if (act === 'rename' && view.source.sub) {
+                askName(ui, 'Diagram name', view.source.name, 'Rename', (name) => {
+                    subs.renameDiagram(model, view.source.layer, name);
+                    view.setSource(new subs.SubDiagramSource(view.graph, view.source.layer));
+                });
+            } else if (act === 'delete' && view.source.sub) {
+                const name = view.source.name;
+                subs.deleteDiagram(model, view.source.layer);
+                say(`Deleted the diagram "${name}"; the network is unchanged (Ctrl+Z brings it back)`);
+            }
+            setTimeout(() => view.svg && view.svg.focus({ preventScroll: true }), 0);
+        });
+        document.addEventListener('pointerdown', (ev) => { if (!m.contains(ev.target) && !ev.target.closest('[data-cmd="diagrams"]')) m.classList.remove('show'); }, true);
+    }
+    if (m.classList.contains('show')) { m.classList.remove('show'); return; }
+    const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    const list = subs.listDiagrams(view.model);
+    const cur = view.source.sub ? view.source.layer : null;
+    const tick = (on) => `<span class="tick">${on ? '✓' : ''}</span>`;
+    let h = '<div class="hd">Diagrams</div>'
+        + `<button data-act="open" data-i="-1">${tick(!cur)}Diagram 1 <span style="color:#57606a">(the network)</span></button>`
+        + list.map((l, i) => `<button data-act="open" data-i="${i}">${tick(l === cur)}${esc(subs.diagramName(l))} <span style="color:#57606a">(${(view.model.getChildren(l) || []).length})</span></button>`).join('')
+        + '<hr><button data-act="new"><span class="tick"></span>New diagram from the selection…</button>';
+    const others = list.filter((l) => l !== cur);
+    if (others.length) h += others.map((l) => `<button data-act="add" data-i="${list.indexOf(l)}"><span class="tick"></span>Show the selection in "${esc(subs.diagramName(l))}"</button>`).join('');
+    if (cur) h += '<hr><button data-act="rename"><span class="tick"></span>Rename this diagram…</button>'
+        + '<button data-act="delete"><span class="tick"></span>Delete this diagram (not the network)</button>';
+    m.innerHTML = h;
+    const r = btn.getBoundingClientRect(), pr = pane.el.getBoundingClientRect();
+    m.style.top = (r.bottom - pr.top + 2) + 'px';
+    m.classList.add('show');
+    m.style.left = Math.max(4, Math.min(r.left - pr.left, pr.width - m.offsetWidth - 4)) + 'px';
+}
+
 const STORE_TOPO = 'electrisim.sldView.topo';
 
 /** Topology colouring: the mode is remembered in this browser; a legend sits in the view's corner. */
@@ -378,7 +462,7 @@ function setupChecks(pane, view, ui) {
     const model = ui.editor.graph.getModel();
     model.addListener(mxEvent.CHANGE, onChange);
     pane.unhookChecks = () => { model.removeListener(onChange); if (timer) clearTimeout(timer); };
-    return { redrawMarkers, toggleList };
+    return { redrawMarkers, toggleList, run: () => run() };
 }
 
 function escHtml(s) {
@@ -542,6 +626,7 @@ export async function openSldView() {
         + `<button data-cmd="fault" title="Short circuit at the selected buses: opens Short Circuit on User Selection with them ticked">${ICON.fault}</button>`
         + `<button data-cmd="boxes" title="Show or hide the result boxes (the same as View › Result Boxes; saved with the page)">${ICON.boxes}</button>`
         + `<button data-cmd="layers" title="Layers: show, hide or lock them, choose where new elements go, move the selection (saved with the drawing)">${ICON.layers}</button>`
+        + `<button data-cmd="diagrams" class="diag" title="Diagrams: Diagram 1 is the network as drawn; further diagrams show parts of the same network (a substation, a feeder) with their own layout. Edits to data show in every diagram.">Diagram 1</button>`
         + `<button data-cmd="symset" class="sym-set" title="Symbols: IEC 60617 or ANSI / IEEE 315 (drawing only; saved with the drawing, one undo step)">IEC</button>`
         + `<button data-cmd="topo" title="Colour by: voltage level, island, or energised / de-energised, worked out from the connections">${ICON.topo}</button>`
         + `<button data-cmd="checks" title="Connectivity checks: unconnected elements, islands with no source, lines between buses of different voltage">${ICON.checks}<span class="sldv-badge" hidden></span></button>`
@@ -592,8 +677,17 @@ export async function openSldView() {
         if (pane.palette) pane.palette.setSymbolSet(set);
     };
     view.onSymbolSet = showSet;
+    view.onNotice = (msg) => { pane.status.textContent = msg; };
+    view.onSourceChange = (src) => {
+        pane.sourceName = src.name;
+        const db = el.querySelector('[data-cmd="diagrams"]');
+        if (db) { db.textContent = src.name; db.classList.toggle('on', !!src.sub); }
+        if (pane.checksApi) pane.checksApi.run();   // the drawing checks belong to the diagram shown
+        status(view);
+    };
     showSet(view.symbolSet);
     const checks = setupChecks(pane, view, ui);
+    pane.checksApi = checks;
     setupTopo(pane, view);
     const layersPanel = setupLayers(pane, view, ui);
     const flow = attachFlowResults(view);
@@ -634,6 +728,7 @@ export async function openSldView() {
         else if (cmd === 'checks') { layersPanel.toggle(false); checks.toggleList(); }
         else if (cmd === 'layers') { checks.toggleList(false); layersPanel.toggle(); }
         else if (cmd === 'topo') toggleTopoMenu(pane, view, b);
+        else if (cmd === 'diagrams') toggleDiagramMenu(ui, pane, view, b);
         else if (cmd === 'symset') {
             const next = view.symbolSet === 'ansi' ? 'iec' : 'ansi';
             const model = ui.editor.graph.getModel();

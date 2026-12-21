@@ -15,6 +15,7 @@ import { portsFor, portPoint, busPort, busPortInLine, checkConnection } from './
 import { placeTexts } from './declutter.js';
 import { decorateWires } from './wireDecor.js';
 import { readSymbolSet, symbolFile } from './symbolSet.js';
+import { netCellOf } from './subDiagrams.js';
 import { computeTopology, paintTopology } from './topology.js';
 import { createElement, connectEnds, runAction, pasteAt, deleteSelection } from './authoring.js';
 import { routeMode, autoWiresOf, wiresForRouteCommand, routeWires, dragSegment, storeRoute } from './router.js';
@@ -341,8 +342,33 @@ export class SldView {
         this.nodes.set(item.id, { el, tile, item, box });
     }
 
+    /** Show another diagram (null: diagram 1). */
+    setSource(src) {
+        this.source = src || new PrimaryDiagramSource(this.graph);
+        this.graph.clearSelection();
+        this.rebuild();
+        this.fit();
+        if (this.onSourceChange) this.onSourceChange(this.source);
+    }
+
+    /** The drawn node of a network cell (element or wire), in whichever diagram is shown. */
+    nodeOf(id) {
+        return this.nodes.get(id) || (this._netIdx ? this._netIdx.get(id) : undefined);
+    }
+
+    /** A message for the status line (set by the pane). */
+    notice(msg) { if (this.onNotice) this.onNotice(msg); }
+
+    /** In a sub-diagram the network is built in diagram 1; returns true (after saying so) when that applies. */
+    subOnly(what) {
+        if (!this.source.sub) return false;
+        this.notice(`${what} in Diagram 1; then add it here with Diagrams › Show the selection in "${this.source.name}"`);
+        return true;
+    }
+
     /** Redraw everything from the source. */
     rebuild() {
+        if (this.source.sub && !this.model.contains(this.source.layer)) { this.setSource(null); return; }
         const t0 = performance.now();
         const set = readSymbolSet(this.model);
         const setChanged = this.symbolSet !== undefined && set !== this.symbolSet;
@@ -353,6 +379,12 @@ export class SldView {
         this.nodes.clear();
         this.tiles.clear();
         for (const item of this.source.items()) this.place(item);
+        // a sub-diagram's items carry their reference's id: index them by the network cell they draw too
+        this._netIdx = null;
+        if (this.source.sub) {
+            this._netIdx = new Map();
+            for (const n of this.nodes.values()) if (n.item.cell) this._netIdx.set(n.item.cell.id, n);
+        }
         this.decorate();
         this.lastBuildMs = performance.now() - t0;
         this.applyTransform();
@@ -467,6 +499,7 @@ export class SldView {
         const changes = (edit && edit.changes) || [];
         if (!this._pending) this._pending = { full: false, cells: new Set() };
         for (const ch of changes) {
+            if (this.source.sub) { this._pending.full = true; break; }   // sub-diagrams are small: redraw them whole
             // a layer shown, hidden, locked or renamed: everything on it changes
             if (ch instanceof mxRootChange || ch instanceof mxChildChange || changes.length > 300
                 || ch.cell === this.model.getRoot()   // diagram settings kept on the root (symbol set)
@@ -786,8 +819,10 @@ export class SldView {
             const cell = this.cellOf(ev.target) || recent;
             if (!cell) { this.fit(); return; }
             this.graph.setSelectionCell(cell);
-            if (!/(?:^|;)\s*shapeELXXX=/.test(String(cell.style || '')) && this.model.isVertex(cell)) editAnnotation(this, cell);
-            else this.ui.showDataDialog(cell);
+            const net = netCellOf(this.model, cell);
+            if (!net) return;
+            if (!/(?:^|;)\s*shapeELXXX=/.test(String(net.style || '')) && this.model.isVertex(net)) editAnnotation(this, net);
+            else this.ui.showDataDialog(net);
         });
 
         svg.addEventListener('keyup', (ev) => { if (ev.key === ' ') { this._space = false; svg.style.cursor = ''; } });
@@ -801,8 +836,10 @@ export class SldView {
             else if (mod && k === 'y') { ev.preventDefault(); this.ui.actions.get('redo').funct(); }
             else if (mod && k === 'c') act('copy');
             else if (mod && k === 'x') act('cut');
+            else if (mod && (k === 'v' || k === 'd' || k === 'x') && this.subOnly('Copy and paste elements')) ev.preventDefault();
             else if (mod && k === 'v') { ev.preventDefault(); pasteAt(this, this.pointer); }
             else if (mod && k === 'd') act('duplicate');
+            else if (mod && k === 'a' && this.source.sub) { ev.preventDefault(); this.graph.setSelectionCells(this.model.getChildren(this.source.layer) || []); }
             else if (mod && k === 'a') act('selectAll');
             else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); deleteSelection(this); }
             else if (!mod && k === 'r') { ev.preventDefault(); this.rotateSelection(ev.shiftKey ? -90 : 90); }
@@ -814,7 +851,8 @@ export class SldView {
             else if (ev.key === 'Escape') { this.disarm(); this.hideTip(); this.graph.clearSelection(); }
             else if (ev.key === 'Enter' && this.selected.size === 1) {
                 ev.preventDefault();
-                this.ui.showDataDialog(this.model.getCell([...this.selected][0]));
+                const net = netCellOf(this.model, this.model.getCell([...this.selected][0]));
+                if (net) this.ui.showDataDialog(net);
             } else if (ev.key.startsWith('Arrow') && this.selected.size) {
                 ev.preventDefault();
                 const step = ev.shiftKey ? GRID * 5 : GRID;
@@ -943,6 +981,7 @@ export class SldView {
     }
 
     startWire(ev, from) {
+        if (this.subOnly('Connect elements')) return;
         const svg = this.svg;
         svg.setPointerCapture(ev.pointerId);
         this._mode = { kind: 'wire' };
@@ -1016,6 +1055,7 @@ export class SldView {
 
     /** Click-to-place: the next click on empty space puts this palette entry there. */
     arm(entry) {
+        if (entry && this.source.sub) { if (this.onArmChange) this.onArmChange(null); this.subOnly('Add new elements'); return; }
         this.armed = entry;
         this.svg.classList.toggle('armed', !!entry);
         if (entry) this.svg.focus({ preventScroll: true });
@@ -1031,6 +1071,7 @@ export class SldView {
 
     /** A drag from the palette: a ghost follows the pointer; released over the view, the element is placed. */
     startPaletteDrag(entry, ev, href) {
+        if (this.subOnly('Add new elements')) return;
         const ghost = document.createElement('div');
         ghost.className = 'sldv-ghost';
         ghost.innerHTML = href ? `<img src="${esc(href)}" alt="">` : `<span>${esc(entry.title)}</span>`;
