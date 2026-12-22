@@ -7,7 +7,7 @@
         <mxCell id="title" value="Utility-scale BESS (HV POC) — 2 strings. Open Simulate → BESS Studies → BESS Preliminary Design to add strings or update ratings." style="text;html=1;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;whiteSpace=wrap;rounded=0;fontSize=12;fontColor=#2563eb;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="40" y="8" width="720" height="28" as="geometry"/>
         </mxCell>
-        <object label="Grid" id="extGrid" name="Grid" vm_pu="1" va_degree="0" s_sc_max_mva="10000" bessPlantRole="extGrid" s_sc_min_mva="6000" rx_max="0.1" rx_min="0.1" r0x0_max="0.1" x0x_max="1.0" x0x_min="1.0" r0x0_min="0.1">
+        <object label="Grid" id="extGrid" opf_marginal_cost_eur_per_mwh="50" opf_cp2_eur_per_mw2="0" opf_cost_currency="EUR" name="Grid" vm_pu="1" va_degree="0" s_sc_max_mva="10000" bessPlantRole="extGrid" s_sc_min_mva="6000" rx_max="0.1" rx_min="0.1" r0x0_max="0.1" x0x_max="1.0" x0x_min="1.0" r0x0_min="0.1">
           <mxCell style="pointerEvents=1;verticalLabelPosition=bottom;shadow=0;dashed=0;align=center;html=1;verticalAlign=top;aspect=fixed;imageAspect=1;fillColor=none;strokeColor=none;shape=image;image=images/electrical/sym-ext-grid.svg;shapeELXXX=External Grid" vertex="1" parent="1">
             <mxGeometry x="270" y="32" width="56" height="56" as="geometry"/>
           </mxCell>
@@ -70,7 +70,7 @@
         <mxCell id="e_lv0_lv" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;shapeELXXX=NotEditableLine" edge="1" parent="1" source="lvTrafo_0" target="lvBus_0">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <object label="BESS_1" id="storage_0" name="BESS_1" p_mw="0" q_mvar="0" sn_mva="15" max_p_mw="12" min_p_mw="-12" max_q_mvar="9" min_q_mvar="-9" max_e_mwh="24" reactive_capability_curve="false" bessPlantRole="storage_0" soc_percent="0" min_e_mwh="0" scaling="1" type="">
+        <object label="BESS_1" id="storage_0" opf_marginal_cost_eur_per_mwh="0" opf_cp2_eur_per_mw2="0" opf_cost_currency="EUR" name="BESS_1" p_mw="0" q_mvar="0" sn_mva="15" max_p_mw="12" min_p_mw="-12" max_q_mvar="9" min_q_mvar="-9" max_e_mwh="24" reactive_capability_curve="false" bessPlantRole="storage_0" soc_percent="0" min_e_mwh="0" scaling="1" type="">
           <mxCell style="pointerEvents=1;verticalLabelPosition=bottom;shadow=0;dashed=0;align=center;html=1;verticalAlign=top;aspect=fixed;imageAspect=1;fillColor=none;strokeColor=none;shape=image;image=images/electrical/sym-storage.svg;shapeELXXX=Storage" vertex="1" parent="1">
             <mxGeometry x="283" y="738" width="54" height="54" as="geometry"/>
           </mxCell>
@@ -104,7 +104,7 @@
         <mxCell id="e_lv1_lv" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;shapeELXXX=NotEditableLine" edge="1" parent="1" source="lvTrafo_1" target="lvBus_1">
           <mxGeometry relative="1" as="geometry"/>
         </mxCell>
-        <object label="BESS_2" id="storage_1" name="BESS_2" p_mw="0" q_mvar="0" sn_mva="15" max_p_mw="12" min_p_mw="-12" max_q_mvar="9" min_q_mvar="-9" max_e_mwh="24" reactive_capability_curve="false" bessPlantRole="storage_1" soc_percent="0" min_e_mwh="0" scaling="1" type="">
+        <object label="BESS_2" id="storage_1" opf_marginal_cost_eur_per_mwh="0" opf_cp2_eur_per_mw2="0" opf_cost_currency="EUR" name="BESS_2" p_mw="0" q_mvar="0" sn_mva="15" max_p_mw="12" min_p_mw="-12" max_q_mvar="9" min_q_mvar="-9" max_e_mwh="24" reactive_capability_curve="false" bessPlantRole="storage_1" soc_percent="0" min_e_mwh="0" scaling="1" type="">
           <mxCell style="pointerEvents=1;verticalLabelPosition=bottom;shadow=0;dashed=0;align=center;html=1;verticalAlign=top;aspect=fixed;imageAspect=1;fillColor=none;strokeColor=none;shape=image;image=images/electrical/sym-storage.svg;shapeELXXX=Storage" vertex="1" parent="1">
             <mxGeometry x="503" y="738" width="54" height="54" as="geometry"/>
           </mxCell>
