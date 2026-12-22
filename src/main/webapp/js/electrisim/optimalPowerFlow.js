@@ -555,7 +555,10 @@ function optimalPowerFlowPandaPower(a, b, c) {
                                     break;
 
                                 case COMPONENT_TYPES.GENERATOR:
-                                    const p_mw_val = parseFloat(getAttributesAsObject(cell, {p_mw: 'p_mw'}).p_mw) || 10;
+                                    // A 0 MW setpoint is a real value (a synchronous condenser): only a missing one
+                                    // falls back to 10 MW. `|| 10` turned 0 into 10, so OPF dispatched it for free.
+                                    const p_mw_parsed = parseFloat(getAttributesAsObject(cell, {p_mw: 'p_mw'}).p_mw);
+                                    const p_mw_val = Number.isFinite(p_mw_parsed) ? p_mw_parsed : 10;
                                     const genOpfAttr = getAttributesAsObject(cell, {
                                         p_mw: 'p_mw',
                                         vm_pu: 'vm_pu',
