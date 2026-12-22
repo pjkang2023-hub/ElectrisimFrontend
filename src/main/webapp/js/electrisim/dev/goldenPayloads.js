@@ -85,25 +85,34 @@ function payloadIdMap(payload, modelMap) {
     return map;
 }
 
-/** Sorted-key copy with mxObjectIds replaced by stable cell ids and volatile fields removed. */
+/** A runtime id -> "cell:<saved id>", or "cell:?<n>" for one that is not in the payload or model. */
+function stableId(value, idMap) {
+    const key = runtimeKey(value);
+    if (idMap.has(key)) return 'cell:' + idMap.get(key);
+    // Not an element of the payload or the model: number them in order of first use.
+    if (!idMap.__unknown) idMap.__unknown = new Map();
+    if (!idMap.__unknown.has(key)) idMap.__unknown.set(key, idMap.__unknown.size + 1);
+    return 'cell:?' + idMap.__unknown.get(key);
+}
+
+/**
+ * Sorted-key copy with mxObjectIds replaced by stable cell ids and volatile fields removed.
+ * Keys too: the time-series request keys its profiles by element name ("mxCell_123").
+ */
 export function normalisePayload(value, idMap) {
     if (Array.isArray(value)) return value.map((v) => normalisePayload(v, idMap));
     if (value && typeof value === 'object') {
-        const out = {};
-        for (const key of Object.keys(value).sort()) {
+        const entries = [];
+        for (const key of Object.keys(value)) {
             if (DROP_KEYS.has(key)) continue;
-            out[key] = normalisePayload(value[key], idMap);
+            entries.push([RUNTIME_ID.test(key) ? stableId(key, idMap) : key, value[key]]);
         }
+        entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+        const out = {};
+        for (const [key, v] of entries) out[key] = normalisePayload(v, idMap);
         return out;
     }
-    if (typeof value === 'string' && RUNTIME_ID.test(value)) {
-        const key = runtimeKey(value);
-        if (idMap.has(key)) return 'cell:' + idMap.get(key);
-        // Not an element of the payload or the model: number them in order of first use.
-        if (!idMap.__unknown) idMap.__unknown = new Map();
-        if (!idMap.__unknown.has(key)) idMap.__unknown.set(key, idMap.__unknown.size + 1);
-        return 'cell:?' + idMap.__unknown.get(key);
-    }
+    if (typeof value === 'string' && RUNTIME_ID.test(value)) return stableId(value, idMap);
     return value;
 }
 
