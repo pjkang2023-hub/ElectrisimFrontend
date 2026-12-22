@@ -402,6 +402,20 @@ export function estimateRpcInstalledMw(graph, generatorCellIds = null) {
             totalP += caps.length ? Math.min(...caps) : num('p_mw');
             return;
         }
+        // A PVSystem chosen as a plant unit (grid code P-Q / V-Q): Pmpp in kW at the drawn irradiance,
+        // as the study sends it.
+        if (idSet && /shapeELXXX=PV ?System(;|$)/.test(String(style || ''))) {
+            const num = (k, d) => {
+                const v = parseFloat(cell.value.getAttribute?.(k));
+                return Number.isFinite(v) ? v : d;
+            };
+            const pmpp = num('pmpp', 0);
+            const kva = num('kva', pmpp);
+            let pKw = pmpp * num('irradiance', 1) * num('pmpp_percent', 100) / 100;
+            if (kva > 0) pKw = Math.min(pKw, kva);
+            totalP += pKw / 1000;
+            return;
+        }
         if (!rpcPlantGeneratorKind(null, style)) return;
         try {
             const snAttr = cell.value.attributes?.getNamedItem('sn_mva');
@@ -564,11 +578,13 @@ export class RPCDialog extends Dialog {
             if (componentType === 'External Grid' || style.includes('shapeELXXX=External Grid')) {
                 extGrids.push({ value: cell.getId(), label: name || `ExtGrid ${cell.getId()}` });
             }
-            const plantKind = rpcPlantGeneratorKind(componentType, style);
+            const isPv = this._acceptsPvSystems() && /shapeELXXX=PV ?System(;|$)/.test(String(style));
+            const plantKind = rpcPlantGeneratorKind(componentType, style) || (isPv ? 'PVSystem' : null);
             if (plantKind) {
+                // PVSystems usually carry no name of their own: number them rather than show cell ids.
                 const fallback = plantKind === 'Wind Turbine'
                     ? `WT ${cell.getId()}`
-                    : `SGen ${cell.getId()}`;
+                    : isPv ? `PV ${plantGens.filter((g) => g.isPv).length + 1}` : `SGen ${cell.getId()}`;
                 let bus = null;
                 (model.getEdges ? model.getEdges(cell) : (cell.edges || [])).forEach((edge) => {
                     const other = edge.source === cell ? edge.target : edge.source;
@@ -578,9 +594,12 @@ export class RPCDialog extends Dialog {
                 });
                 plantGens.push({
                     value: cell.getId(),
-                    label: `${name || fallback} (${plantKind})`,
+                    label: `${(isPv && name === cell.getId() ? '' : name) || fallback} (${plantKind})`,
                     bus,
-                    p: Math.abs(parseFloat(cell.value?.getAttribute?.('p_mw'))) || Math.abs(parseFloat(cell.value?.getAttribute?.('sn_mva'))) || 0,
+                    isPv,
+                    p: isPv
+                        ? (Math.abs(parseFloat(cell.value?.getAttribute?.('pmpp'))) || 0) / 1000
+                        : Math.abs(parseFloat(cell.value?.getAttribute?.('p_mw'))) || Math.abs(parseFloat(cell.value?.getAttribute?.('sn_mva'))) || 0,
                 });
             }
         });
@@ -591,7 +610,16 @@ export class RPCDialog extends Dialog {
         // that load, not the plant.
         const largest = [...plantGens].sort((a, b) => b.p - a.p)[0];
         const plantBus = largest && largest.bus;
-        if (plantBus) {
+        // A PV plant's inverters sit each on its own LV bus (PV 100MW: seven 0.8 kV buses), so the largest
+        // unit's bus held one inverter of seven. There the PV units are all ticked, and the PCC is the bus
+        // named so if there is one.
+        const pvBuses = new Set(plantGens.filter((g) => g.isPv && g.bus).map((g) => g.bus));
+        const pccNamed = busbars.find((b) => /\bPCC\b|point of (common )?(coupling|connection)/i.test(String(b.label)));
+        if (pvBuses.size > 1) {
+            const pcc = pccNamed ? pccNamed.value : plantBus;
+            busbars.forEach((b) => { if (b.value === pcc) b.default = true; });
+            plantGens.forEach((g) => { g.checked = g.isPv || g.bus === pcc; });
+        } else if (plantBus) {
             busbars.forEach((b) => { if (b.value === plantBus) b.default = true; });
             plantGens.forEach((g) => { g.checked = g.bus === plantBus; });
         }
@@ -608,6 +636,11 @@ export class RPCDialog extends Dialog {
                 ? plantGens
                 : [{ value: '', label: 'No static generators or wind turbine generators found' }];
         }
+    }
+
+    /** Whether PVSystems (OpenDSS elements) are plant units here. Only studies that send them say yes. */
+    _acceptsPvSystems() {
+        return false;
     }
 
     _getCellName(cell) {
