@@ -55,10 +55,15 @@ export async function openDiagram(ui, path, receiver = 'http://127.0.0.1:5599') 
 function objectIdMap(model) {
     const map = new Map();
     for (const cell of Object.values(model.cells || {})) {
-        if (cell && cell.mxObjectId) map.set(cell.mxObjectId, cell.id);
+        if (cell && cell.mxObjectId) map.set(runtimeKey(cell.mxObjectId), cell.id);
     }
     return map;
 }
+
+// A cell's runtime name, as the collectors write it: pandapower "mxCell_123", OpenDSS "mxCell#123".
+// Both change with every page load; one key serves both.
+const RUNTIME_ID = /^mxCell[_#]\d+$/;
+const runtimeKey = (s) => s.replace('#', '_');
 
 /**
  * mxObjectId -> cell id taken from the payload itself: every element entry carries both its
@@ -70,7 +75,10 @@ function payloadIdMap(payload, modelMap) {
     const walk = (v) => {
         if (Array.isArray(v)) { v.forEach(walk); return; }
         if (!v || typeof v !== 'object') return;
-        if (typeof v.name === 'string' && /^mxCell_\d+$/.test(v.name) && typeof v.id === 'string' && v.id) map.set(v.name, v.id);
+        // The OpenDSS collector's id is the runtime name too (mxCell#N): not a saved id.
+        if (typeof v.name === 'string' && RUNTIME_ID.test(v.name) && typeof v.id === 'string' && v.id && !RUNTIME_ID.test(v.id)) {
+            map.set(runtimeKey(v.name), v.id);
+        }
         Object.values(v).forEach(walk);
     };
     walk(payload);
@@ -88,12 +96,13 @@ export function normalisePayload(value, idMap) {
         }
         return out;
     }
-    if (typeof value === 'string' && /^mxCell_\d+$/.test(value)) {
-        if (idMap.has(value)) return 'cell:' + idMap.get(value);
+    if (typeof value === 'string' && RUNTIME_ID.test(value)) {
+        const key = runtimeKey(value);
+        if (idMap.has(key)) return 'cell:' + idMap.get(key);
         // Not an element of the payload or the model: number them in order of first use.
         if (!idMap.__unknown) idMap.__unknown = new Map();
-        if (!idMap.__unknown.has(value)) idMap.__unknown.set(value, idMap.__unknown.size + 1);
-        return 'cell:?' + idMap.__unknown.get(value);
+        if (!idMap.__unknown.has(key)) idMap.__unknown.set(key, idMap.__unknown.size + 1);
+        return 'cell:?' + idMap.__unknown.get(key);
     }
     return value;
 }
