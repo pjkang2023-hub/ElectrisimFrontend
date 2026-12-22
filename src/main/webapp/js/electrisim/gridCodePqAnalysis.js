@@ -155,7 +155,7 @@ function gridCodePqAnalysis(a, b, c) {
 
         const selectedGenIds = (values.generatorIds || []).filter((id) => id);
         if (selectedGenIds.length === 0) {
-            alert('Please select at least one static generator or wind turbine generator');
+            alert('Please select at least one static generator, wind turbine or PV system');
             return;
         }
 
@@ -316,7 +316,7 @@ function gridCodePqAnalysis(a, b, c) {
                 rpc_stream: true
             };
 
-            const networkData = prepareNetworkData(graph, pqParams, { removeResultCells: false });
+            const networkData = prepareNetworkData(graph, pqParams, { removeResultCells: false, includePvSystems: true });
 
             const in_data = {};
             const keys = Object.keys(networkData);
