@@ -51,26 +51,34 @@ export async function openDiagram(ui, path, receiver = 'http://127.0.0.1:5599') 
     await sleep(400);
 }
 
-/** mxObjectId -> cell id for every cell of the open diagram. */
+// A runtime id: a cell's mxObjectId ("mxCell#123"), or the same with '_' as the studies write it
+// ("mxCell_123"). It changes with every page load, so a payload is compared by saved cell ids.
+const RUNTIME_ID = /^mxCell[#_]\d+$/;
+const runtimeKey = (s) => s.replace('#', '_');
+
+/** Runtime id ("mxCell_123") -> cell id for every cell of the open diagram. */
 function objectIdMap(model) {
     const map = new Map();
     for (const cell of Object.values(model.cells || {})) {
-        if (cell && cell.mxObjectId) map.set(cell.mxObjectId, cell.id);
+        if (cell && cell.mxObjectId) map.set(runtimeKey(cell.mxObjectId), cell.id);
     }
     return map;
 }
 
 /**
- * mxObjectId -> cell id taken from the payload itself: every element entry carries both its
- * runtime name ("mxCell_123") and its saved id. Some studies build the request from copies of
- * the cells, whose mxObjectIds are not in the open model, so this map comes first.
+ * Runtime id -> cell id taken from the payload itself: an element entry carries its runtime
+ * name ("mxCell_123") and, mostly, its saved id. Some studies build the request from copies of
+ * the cells, whose mxObjectIds are not in the open model, so these entries win. The OpenDSS
+ * collector sends the mxObjectId ("mxCell#123") as the id instead: that is no saved id, and the
+ * open model's entry stands.
  */
 function payloadIdMap(payload, modelMap) {
     const map = new Map(modelMap);
     const walk = (v) => {
         if (Array.isArray(v)) { v.forEach(walk); return; }
         if (!v || typeof v !== 'object') return;
-        if (typeof v.name === 'string' && /^mxCell_\d+$/.test(v.name) && typeof v.id === 'string' && v.id) map.set(v.name, v.id);
+        if (typeof v.name === 'string' && RUNTIME_ID.test(v.name) && typeof v.id === 'string' && v.id
+            && !RUNTIME_ID.test(v.id)) map.set(runtimeKey(v.name), v.id);
         Object.values(v).forEach(walk);
     };
     walk(payload);
@@ -88,12 +96,13 @@ export function normalisePayload(value, idMap) {
         }
         return out;
     }
-    if (typeof value === 'string' && /^mxCell_\d+$/.test(value)) {
-        if (idMap.has(value)) return 'cell:' + idMap.get(value);
+    if (typeof value === 'string' && RUNTIME_ID.test(value)) {
+        const key = runtimeKey(value);
+        if (idMap.has(key)) return 'cell:' + idMap.get(key);
         // Not an element of the payload or the model: number them in order of first use.
         if (!idMap.__unknown) idMap.__unknown = new Map();
-        if (!idMap.__unknown.has(value)) idMap.__unknown.set(value, idMap.__unknown.size + 1);
-        return 'cell:?' + idMap.__unknown.get(value);
+        if (!idMap.__unknown.has(key)) idMap.__unknown.set(key, idMap.__unknown.size + 1);
+        return 'cell:?' + idMap.__unknown.get(key);
     }
     return value;
 }
@@ -154,8 +163,10 @@ export async function captureGolden({ set = 'baseline', files = DEFAULT_FILES, s
                 payload = normalisePayload(raw, payloadIdMap(raw, objectIdMap(ui.editor.graph.getModel())));
             }
             catch (e) { report[key] = 'not JSON: ' + e.message; continue; }
+            // A Blob, not a string: the engine check (engineCheck.js) reads string bodies naming an
+            // engine, and would hold this upload as a study whose elements are missing.
             const res = await fetch(`${receiver}/${encodeURIComponent(set)}/${encodeURIComponent(key)}`,
-                { method: 'POST', body: JSON.stringify(payload, null, 1) });
+                { method: 'POST', body: new Blob([JSON.stringify(payload, null, 1)], { type: 'application/json' }) });
             report[key] = res.ok ? 'saved' : 'receiver HTTP ' + res.status;
         }
     }
