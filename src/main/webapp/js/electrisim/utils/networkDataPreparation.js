@@ -319,19 +319,30 @@ export function pvSystemAsStaticGenerator(cell, baseData) {
 }
 
 /**
+ * True when a study of this parameters typ runs on a pandapower network, where a PVSystem has to be sent as a
+ * static generator or it is left out: every "…PandaPower…" study (load flow, short circuit, OPF, contingency,
+ * time series, arc flash, state estimation, motor starting, grid code, …) and the two other short-circuit
+ * studies the backend builds the same way (ANSI/IEEE C37 and the POI fault study).
+ */
+export function studySendsPvSystems(typ) {
+    return /PandaPower|ShortCircuitAnsi|PoiFaultStudy/i.test(String(typ || ''));
+}
+
+/**
  * Prepare network data from graph model
  * @param {Object} graph - The mxGraph instance
  * @param {Object} simulationParameters - Simulation-specific parameters (loadFlow params or bessSizing params)
  * @param {Object} options - Optional configuration
  * @param {boolean} options.removeResultCells - Whether to remove previous result cells (default: true for loadFlow, false for bessSizing)
- * @param {boolean} options.includePvSystems - Send each PVSystem (an OpenDSS element) as a static generator
- *     (default false; the grid code P-Q and V-Q studies set it, so a PV plant drawn with PVSystems is a plant)
+ * @param {boolean} options.includePvSystems - Send each PVSystem (an OpenDSS element) as a static generator.
+ *     Default: on for the studies the backend runs on a pandapower network (studySendsPvSystems), off otherwise
+ *     (OpenDSS studies send PVSystems as they are; ANDES, EMT and DC fault have no PV model for them).
  * @returns {Object} Prepared network data object ready for backend
  */
 export function prepareNetworkData(graph, simulationParameters, options = {}) {
     const {
         removeResultCells = false,  // Default to false, loadFlow can override
-        includePvSystems = false,
+        includePvSystems = studySendsPvSystems(simulationParameters && simulationParameters.typ),
     } = options;
 
     const model = graph.getModel();

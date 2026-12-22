@@ -1861,6 +1861,7 @@ import {
     applyWindTurbineControllerPrefs
 } from './utils/windTurbineControllerApply.js';
 import { collectParkControllers } from './utils/parkControllerCollect.js';
+import { pvSystemAsStaticGenerator } from './utils/networkDataPreparation.js';
 import {
     startSimulationProgress,
     settleSimulationProgress,
@@ -2683,7 +2684,8 @@ Q/P: ${formatNumber(d.qp)}`,
                 const resultCell = getResultGraphCell(cell);
                 if (!resultCell) return;
                 const styleStr = resultCell.style || '';
-                const typeLabel = styleStr.includes('shapeELXXX=Wind Turbine') ? 'Wind Turbine' : 'Static Generator';
+                const typeLabel = styleStr.includes('shapeELXXX=Wind Turbine') ? 'Wind Turbine'
+                    : /shapeELXXX=PV ?System/.test(styleStr) ? 'PV System' : 'Static Generator';
                 const label = formatResultNameHeader(resultCell, cell.name, typeLabel);
                 const resultString = `${label}
             P[MW]: ${formatNumber(cell.p_mw)}
@@ -4033,6 +4035,14 @@ Loading[%]: ${formatNumber(cell.loading_percent, 1)}`;
                         counters.staticGenerator++;
                         break;
                     }
+
+                    // A PVSystem (an OpenDSS element) goes to pandapower as a static generator, or the
+                    // PV plant is left out of the load flow.
+                    case 'PVSystem':
+                    case 'PV System':
+                        componentArrays.staticGenerator.push(pvSystemAsStaticGenerator(cell, baseData));
+                        counters.staticGenerator++;
+                        break;
 
                     case COMPONENT_TYPES.ASYMMETRIC_STATIC_GENERATOR:
                         const asymmetricGenerator = {

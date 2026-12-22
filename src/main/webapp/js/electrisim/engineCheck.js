@@ -13,8 +13,9 @@
  */
 
 const ENGINES = [[/OpenDss/i, 'OpenDSS'], [/PandaPower/i, 'pandapower']];
-// Diagram cells that are never sent as elements of their own.
-const NOT_ELEMENTS = /^(Result|NotEditableLine)/;
+// Diagram cells that are never sent as elements of their own: result boxes, the short circuit's
+// fault-location markers and the power-flow arrows (as sldView/diagramOps.js counts them).
+const NOT_ELEMENTS = /^(Result|NotEditableLine|FaultMarker|FlowArrow)/;
 const REMEMBER_MS = 120000;
 
 let remembered = null;   // { key, until }

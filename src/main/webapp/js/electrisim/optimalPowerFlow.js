@@ -5,6 +5,7 @@ import { showResultWarnings } from './utils/resultWarnings.js';
 import { resolveStudyOpfCostCurrency } from './utils/opfCostCurrency.js';
 import { formatResultNameHeader } from './utils/attributeUtils.js';
 import { computeWindTurbinePMw, windTurbineHasWindData } from './windTurbineDialog.js';
+import { pvSystemAsStaticGenerator } from './utils/networkDataPreparation.js';
 import {
     getConnectedBusId,
     getLineBusEndpointsForPayload,
@@ -948,6 +949,22 @@ function optimalPowerFlowPandaPower(a, b, c) {
                                         p_mw: sgP,
                                         min_p_mw: sgMinResolved,
                                         max_p_mw: sgMaxResolved,
+                                    });
+                                    counters.staticGenerator++;
+                                    break;
+                                }
+
+                                // A PVSystem (an OpenDSS element): a static generator at its drawn output,
+                                // not dispatched by the optimisation.
+                                case 'PVSystem':
+                                case 'PV System': {
+                                    const pv = pvSystemAsStaticGenerator(cell, baseData);
+                                    const pvP = parseFloat(pv.p_mw) || 0;
+                                    componentArrays.staticGenerator.push({
+                                        ...pv,
+                                        p_mw: pvP,
+                                        min_p_mw: pvP,
+                                        max_p_mw: pvP + 1e-6,
                                     });
                                     counters.staticGenerator++;
                                     break;
