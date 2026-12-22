@@ -323,6 +323,11 @@ export class GridCodePqDialog extends RPCDialog {
             'See the <a href="https://electrisim.com/documentation.html#grid-code-pq" target="_blank" rel="noopener noreferrer">Electrisim documentation</a>.';
     }
 
+    /** The P-Q and V-Q studies send PVSystems as static generators, so a PV plant's PVSystems are its units. */
+    _acceptsPvSystems() {
+        return true;
+    }
+
     populateOptions() {
         super.populateOptions();
         if (!this.graph) {
@@ -363,11 +368,19 @@ export class GridCodePqDialog extends RPCDialog {
                     label: `${name || shape} (${shape})`
                 });
             }
-            if (shape === 'Wind Turbine' || shape === 'Static Generator') {
-                const fallback = shape === 'Wind Turbine' ? `WT ${cell.getId()}` : `SGen ${cell.getId()}`;
+            // A PV plant drawn with PVSystems (OpenDSS elements) is a plant too: the study sends them as
+            // static generators.
+            if (shape === 'Wind Turbine' || shape === 'Static Generator' || shape === 'PVSystem' || shape === 'PV System') {
+                const isPv = shape === 'PVSystem' || shape === 'PV System';
+                const fallback = shape === 'Wind Turbine' ? `WT ${cell.getId()}`
+                    : shape === 'Static Generator' ? `SGen ${cell.getId()}` : `PV ${cell.getId()}`;
+                // PVSystems usually carry no name of their own: number them rather than show cell ids.
+                const pvName = isPv && (!name || name === cell.getId())
+                    ? `PV ${plantGens.filter((g) => g.isPv).length + 1}` : null;
                 plantGens.push({
                     value: cell.getId(),
-                    label: `${name || fallback} (${shape})`
+                    isPv,
+                    label: `${pvName || name || fallback} (${shape})`
                 });
             }
             if (shape === 'Storage') {

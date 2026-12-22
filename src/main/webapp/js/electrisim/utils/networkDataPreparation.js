@@ -276,23 +276,70 @@ function getUserEmail() {
 }
 
 /**
+ * A PVSystem as the static generator pandapower takes. PVSystem is an OpenDSS element: P is Pmpp (kW) at the
+ * drawn irradiance and output setting, capped at the inverter kVA; Q follows pf (positive pf supplies vars,
+ * as in OpenDSS) or else kvar; S is the kVA rating. The inverter is a current source (k = 1.2).
+ */
+export function pvSystemAsStaticGenerator(cell, baseData) {
+    const get = (k) => (cell && cell.value && cell.value.getAttribute ? cell.value.getAttribute(k) : null);
+    const num = (k, d) => {
+        const v = parseFloat(get(k));
+        return Number.isFinite(v) ? v : d;
+    };
+    const pmpp = num('pmpp', 0);
+    const kva = num('kva', pmpp);
+    let pKw = pmpp * num('irradiance', 1) * num('pmpp_percent', 100) / 100;
+    if (kva > 0) pKw = Math.min(pKw, kva);
+    const pf = num('pf', 1);
+    let qKvar = num('kvar', 0);
+    if (Math.abs(pf) > 0 && Math.abs(pf) < 1) qKvar = Math.sign(pf) * pKw * Math.tan(Math.acos(Math.abs(pf)));
+    return {
+        ...baseData,
+        typ: 'Static Generator',
+        userFriendlyName: get('name') || baseData.name,
+        p_mw: String(pKw / 1000),
+        q_mvar: String(qKvar / 1000),
+        sn_mva: String(kva / 1000),
+        scaling: '1',
+        type: 'PV',
+        k: '1.2',
+        rx: '0',
+        generator_type: 'current_source',
+        lrc_pu: '0.0',
+        max_ik_ka: '0.0',
+        kappa: '0.0',
+        current_source: 'true',
+        reactive_capability_curve: 'false',
+        curve_style: null,
+        q_capability_curve_json: null,
+        q_setpoint_mode: null,
+        in_service: String(get('in_service') ?? 'true') !== 'false' ? 'true' : 'false',
+        controllable: 'false',
+    };
+}
+
+/**
  * Prepare network data from graph model
  * @param {Object} graph - The mxGraph instance
  * @param {Object} simulationParameters - Simulation-specific parameters (loadFlow params or bessSizing params)
  * @param {Object} options - Optional configuration
  * @param {boolean} options.removeResultCells - Whether to remove previous result cells (default: true for loadFlow, false for bessSizing)
+ * @param {boolean} options.includePvSystems - Send each PVSystem (an OpenDSS element) as a static generator
+ *     (default false; the grid code P-Q and V-Q studies set it, so a PV plant drawn with PVSystems is a plant)
  * @returns {Object} Prepared network data object ready for backend
  */
 export function prepareNetworkData(graph, simulationParameters, options = {}) {
     const {
-        removeResultCells = false  // Default to false, loadFlow can override
+        removeResultCells = false,  // Default to false, loadFlow can override
+        includePvSystems = false,
     } = options;
 
     const model = graph.getModel();
     try {
         clearFaultLocationMarkers(graph);
     } catch (e) { /* markers must not block data collection */ }
-    const cacheKey = _computeGraphContentFingerprint(model) + '_' + JSON.stringify(simulationParameters) + '_' + removeResultCells;
+    const cacheKey = _computeGraphContentFingerprint(model) + '_' + JSON.stringify(simulationParameters) + '_' + removeResultCells
+        + '_' + includePvSystems;
     let cache = _networkDataCache.get(graph);
     if (cache && cache.key === cacheKey) {
         return cache.result;
@@ -777,6 +824,14 @@ export function prepareNetworkData(graph, simulationParameters, options = {}) {
                 };
                 componentArrays.staticGenerator.push(staticGenerator);
                 counters.staticGenerator++;
+                break;
+
+            case 'PVSystem':
+            case 'PV System':
+                if (includePvSystems) {
+                    componentArrays.staticGenerator.push(pvSystemAsStaticGenerator(cell, baseData));
+                    counters.staticGenerator++;
+                }
                 break;
 
             case COMPONENT_TYPES.WIND_TURBINE: {
