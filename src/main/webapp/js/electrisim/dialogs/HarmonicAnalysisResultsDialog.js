@@ -284,7 +284,10 @@ export function showHarmonicAnalysisResultsDialog(dataJson, graph) {
     summary.innerHTML =
         `<strong>Base frequency:</strong> ${freq} Hz &nbsp;|&nbsp; ` +
         `<strong>Harmonic orders:</strong> ${harmStr} &nbsp;|&nbsp; ` +
-        `<strong>NeglectLoadY:</strong> ${nly}`;
+        `<strong>NeglectLoadY:</strong> ${nly}` +
+        (meta.skinEffect === true
+            ? ` &nbsp;|&nbsp; <strong>Resistance rises with frequency:</strong> Yes (transformer eddy share ${Number(meta.transformerEddyPercent)} %)`
+            : '');
     Object.assign(summary.style, { marginBottom: '14px', lineHeight: '1.5', color: '#495057' });
     body.appendChild(summary);
 

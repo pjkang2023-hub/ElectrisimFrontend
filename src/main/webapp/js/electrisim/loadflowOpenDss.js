@@ -1922,6 +1922,8 @@ async function executeOpenDSSHarmonicAnalysis(parameters, app, graph) {
         analysisType: 'harmonic',
         harmonics: parameters.harmonics || '3,5,7,11,13',
         neglectLoadY: !!parameters.neglectLoadY,
+        skinEffect: !!parameters.skinEffect,
+        transformerEddyPercent: parameters.transformerEddyPercent ?? '20',
         user_email: userEmail
     };
 
