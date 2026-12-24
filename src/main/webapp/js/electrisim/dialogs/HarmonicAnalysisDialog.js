@@ -72,6 +72,18 @@ export class HarmonicAnalysisDialog extends Dialog {
                 value: false
             },
             {
+                id: 'skinEffect',
+                label: 'Resistance rises with frequency (skin effect in lines and transformers)',
+                type: 'checkbox',
+                value: false
+            },
+            {
+                id: 'transformerEddyPercent',
+                label: 'Transformer eddy-loss share of winding resistance (%), used only with the option above',
+                type: 'number',
+                value: '20'
+            },
+            {
                 id: 'maxIterations',
                 label: 'Max Iterations (initial power flow)',
                 type: 'number',
