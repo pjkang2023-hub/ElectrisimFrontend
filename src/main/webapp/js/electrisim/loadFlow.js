@@ -3927,6 +3927,10 @@ Loading[%]: ${formatNumber(cell.loading_percent, 1)}`;
                                 pg_percent: 'pg_percent',
                                 power_station_trafo: 'power_station_trafo',
                                 in_service: { name: 'in_service', optional: true },
+                                // Its reactive limits, for the warning of a generator outside them. Not as
+                                // min_q_mvar / max_q_mvar: a run that enforces limits would hold it to them.
+                                drawn_min_q_mvar: { name: 'min_q_mvar', optional: true },
+                                drawn_max_q_mvar: { name: 'max_q_mvar', optional: true },
                                 // An island's machines share its load by their governors' droops
                                 // (the Dynamics tab's): without them it took TGOV1's 5 %.
                                 dyn_governor_model: { name: 'dyn_governor_model', optional: true },
