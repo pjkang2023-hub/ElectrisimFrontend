@@ -1002,7 +1002,8 @@ U[deg]: ${fmtOpenDssFloat(cell.va_degree)}${thd}`;
                 }
                 
                 const isLoad1ph = getShapeFromCell(resultCell) === 'Load 1ph';
-                const typeLabel = isLoad1ph ? 'Load 1ph' : 'Load';
+                const isAsymmetric = cell.p_a_mw != null;
+                const typeLabel = isLoad1ph ? 'Load 1ph' : isAsymmetric ? 'Asymmetric Load' : 'Load';
                 const displayName = formatResultNameHeader(resultCell, cell.name, typeLabel);
                 const pVal = isLoad1ph ? Number(cell.p_mw) * 1000 : cell.p_mw;
                 const qVal = isLoad1ph ? Number(cell.q_mvar) * 1000 : cell.q_mvar;
@@ -1018,7 +1019,11 @@ U[deg]: ${fmtOpenDssFloat(cell.va_degree)}${thd}`;
                     ? `\n        Um[pu]: ${fmtOpenDssFloat(cell.vm_pu)}`
                     : '';
 
-                const resultString = `${displayName}
+                const resultString = isAsymmetric
+                    ? `${displayName}` + ['a', 'b', 'c'].map((ph) => `
+        P_${ph.toUpperCase()}[kW]: ${fmtOpenDssFloat(Number(cell[`p_${ph}_mw`]) * 1000)}
+        Q_${ph.toUpperCase()}[kVar]: ${fmtOpenDssFloat(Number(cell[`q_${ph}_mvar`]) * 1000)}`).join('')
+                    : `${displayName}
         ${pLine}
         Q[${qUnit}]: ${fmtOpenDssFloat(qVal)}${vmLine}`;
 
@@ -2848,6 +2853,38 @@ function collectNetworkDataStructured(graph) {
                     } else {
                         dssWarn(`Load ${cellData.name} missing bus connection`);
                     }
+                } else if (styleObj && styleObj.shapeELXXX === 'Asymmetric Load') {
+                    // One power per phase: the backend makes a single-phase load of each.
+                    const asymLoadParams = getAttributesAsObject(cell, {
+                        p_a_mw: 'p_a_mw',
+                        p_b_mw: 'p_b_mw',
+                        p_c_mw: 'p_c_mw',
+                        q_a_mvar: 'q_a_mvar',
+                        q_b_mvar: 'q_b_mvar',
+                        q_c_mvar: 'q_c_mvar',
+                        sn_mva: 'sn_mva',
+                        scaling: 'scaling',
+                        type: 'type',
+                        in_service: { name: 'in_service', optional: true }
+                    });
+                    cellData = {
+                        typ: 'Asymmetric Load',
+                        name: (cell.mxObjectId || cell.id) ? (cell.mxObjectId || cell.id).replace('#', '_') : `mxCell_${cellId}`,
+                        id: (cell.mxObjectId || cell.id) ? (cell.mxObjectId || cell.id) : `mxCell_${cellId}`,
+                        bus: getConnectedBusId(cell),
+                        p_a_mw: asymLoadParams.p_a_mw || 0.0,
+                        p_b_mw: asymLoadParams.p_b_mw || 0.0,
+                        p_c_mw: asymLoadParams.p_c_mw || 0.0,
+                        q_a_mvar: asymLoadParams.q_a_mvar || 0.0,
+                        q_b_mvar: asymLoadParams.q_b_mvar || 0.0,
+                        q_c_mvar: asymLoadParams.q_c_mvar || 0.0,
+                        sn_mva: asymLoadParams.sn_mva || 0.0,
+                        scaling: asymLoadParams.scaling || 1.0,
+                        type: asymLoadParams.type || 'wye',
+                        in_service: asymLoadParams.in_service == null
+                            || !['false', 'no', '0'].includes(String(asymLoadParams.in_service).toLowerCase())
+                    };
+                    if (!cellData.bus) dssWarn(`Asymmetric Load ${cellData.name} missing bus connection`);
                 } else if (styleObj && styleObj.shapeELXXX === 'Load 1ph') {
                     const load1Params = getAttributesAsObject(cell, {
                         p_kw: 'p_kw',
@@ -4018,9 +4055,9 @@ function collectNetworkDataStructured(graph) {
                         id: (cell.mxObjectId || cell.id) ? (cell.mxObjectId || cell.id) : `mxCell_${cellId}`,
                         bus: getConnectedBusId(cell),
                         // Use extracted parameters or defaults for critical values
-                        p_a_mw: asymStaticGenParams.p_a_mw || 1.0,      // Default power phase A
-                        p_b_mw: asymStaticGenParams.p_b_mw || 1.0,      // Default power phase B
-                        p_c_mw: asymStaticGenParams.p_c_mw || 1.0,      // Default power phase C
+                        p_a_mw: asymStaticGenParams.p_a_mw || 0.0,      // Empty is no power, as in the pandapower load flow
+                        p_b_mw: asymStaticGenParams.p_b_mw || 0.0,      // Empty is no power, as in the pandapower load flow
+                        p_c_mw: asymStaticGenParams.p_c_mw || 0.0,      // Empty is no power, as in the pandapower load flow
                         q_a_mvar: asymStaticGenParams.q_a_mvar || 0.0,  // Default reactive power phase A
                         q_b_mvar: asymStaticGenParams.q_b_mvar || 0.0,  // Default reactive power phase B
                         q_c_mvar: asymStaticGenParams.q_c_mvar || 0.0,  // Default reactive power phase C
