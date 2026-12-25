@@ -46,6 +46,7 @@ export class ReliabilityResultsDialog {
             dialog.appendChild(box);
         } else {
             this._summary(dialog);
+            this._warnings(dialog);
             this._comparison(dialog);
             this._monteCarlo(dialog);
             this._byClass(dialog);
@@ -98,6 +99,18 @@ export class ReliabilityResultsDialog {
             'each consequence an island balance (no grid-forming source: dead; storage bridges what the sources cannot carry). ' +
             'Rates are planning values - the workbook keeps them editable.';
         dialog.appendChild(note);
+    }
+
+    // What the study leaves out: transformers and lines no drawn breaker clears.
+    _warnings(dialog) {
+        const list = (this.results.warnings || []).filter(w => typeof w === 'string' && w.trim());
+        if (!list.length) return;
+        const box = document.createElement('div');
+        box.className = 'reliability-warnings';
+        box.style.cssText = 'margin:0 0 14px 0;padding:10px 12px;border:1px solid #f0c36d;background:#fff8e1;color:#5d4300;border-radius:6px;font-size:13px;line-height:1.5;';
+        box.innerHTML = `<strong>Warnings (${list.length})</strong><ul style="margin:4px 0 0 0;padding-left:18px;">`
+            + list.map(w => `<li>${esc(w)}</li>`).join('') + '</ul>';
+        dialog.appendChild(box);
     }
 
     // The year-long Monte Carlo: the means beside the enumeration's, the spread of the years and its histogram.
