@@ -24,6 +24,7 @@ import { clearFaultLocationMarkers, placeFaultMarkersForScRows } from './utils/f
 import { highlightCalculationErrorElements, calculationErrorHighlightSuffix } from './utils/calculationErrorHighlight.js';
 import ENV from './config/environment.js';
 import { prepareNetworkData } from './utils/networkDataPreparation.js';
+import { showResultWarnings } from './utils/resultWarnings.js';
 import { getConnectedBusId, getLineBusEndpointsForPayload, getSwitchConnections, getThreeWindingConnections, confirmTransformerVoltageMismatches, getTransformerConnections as getTransformerBusesPP } from './loadFlow.js';
 import { computeWindTurbinePMw, windTurbineHasWindData } from './windTurbineDialog.js';
 import { resolveStorageFixedPf } from './storageDialog.js';
@@ -2266,6 +2267,9 @@ function executeOpenDSSShortCircuit(parameters, app, graph) {
             if (boxesUpdated === 0 && Array.isArray(dataJson.busbars) && dataJson.busbars.length > 0) {
                 dssWarn('OpenDSS short circuit: backend returned busbars but no canvas result boxes were updated');
             }
+
+            // As in the IEC and ANSI studies: lines with no zero-sequence data, elements left out. They were dropped.
+            try { showResultWarnings(dataJson.warnings, 'Short circuit notes'); } catch (_) { /* never block results */ }
 
             try {
                 if (typeof window !== 'undefined' && typeof window.showNetworkHealthDashboard === 'function') {
