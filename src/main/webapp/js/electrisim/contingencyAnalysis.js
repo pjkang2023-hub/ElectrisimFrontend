@@ -54,6 +54,9 @@ function updateCellColor(grafka, cell, color) {
     grafka.setCellStyle(newStyle, [cell]);
 }
 
+// A bus held exactly at a limit solves a rounding error either side of it; as in the backend's count, that is at the limit.
+const LIMIT_TOL = 1e-6;
+
 function processVoltageColor(grafka, cell, vmPu, limits = {}) {
     const n = Number(vmPu);
     if (!Number.isFinite(n)) return;
@@ -62,7 +65,7 @@ function processVoltageColor(grafka, cell, vmPu, limits = {}) {
     const span = Math.max(maxV - minV, 0.02);
     const warnBand = Math.min(0.02, span * 0.4);
     let color = COLOR_STATES.GOOD;
-    if (n < minV || n > maxV) color = COLOR_STATES.DANGER;
+    if (n < minV - LIMIT_TOL || n > maxV + LIMIT_TOL) color = COLOR_STATES.DANGER;
     else if (n < minV + warnBand || n > maxV - warnBand) color = COLOR_STATES.WARNING;
     updateCellColor(grafka, cell, color);
 }
@@ -73,7 +76,7 @@ function processLoadingColor(grafka, cell, loadingPercent, limits = {}) {
     const maxLoading = Number(limits.max_loading_percent ?? 100);
     const warnLoading = Math.max(maxLoading * 0.9, maxLoading - 10);
     let color = COLOR_STATES.GOOD;
-    if (n > maxLoading) color = COLOR_STATES.DANGER;
+    if (n > maxLoading + LIMIT_TOL) color = COLOR_STATES.DANGER;
     else if (n > warnLoading) color = COLOR_STATES.WARNING;
     updateCellColor(grafka, cell, color);
 }
