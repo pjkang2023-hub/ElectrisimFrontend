@@ -54,6 +54,7 @@ export class ContingencyResultsDialog {
         if (this.results.error) {
             this._renderError(body);
         } else {
+            this._renderWarnings(body);
             this._renderSummary(body);
             this._renderInverterSources(body);
             this._casesSection = document.createElement('div');
@@ -94,6 +95,22 @@ export class ContingencyResultsDialog {
         const box = document.createElement('div');
         box.style.cssText = 'padding:16px; border:1px solid #f5c2c7; background:#f8d7da; color:#842029; border-radius:8px;';
         box.textContent = this.results.error;
+        container.appendChild(box);
+    }
+
+    _warnings() {
+        return (this.results.warnings || []).filter(w => typeof w === 'string' && w.trim());
+    }
+
+    // How far the study can be trusted, e.g. that it ran with the generators' reactive limits off.
+    _renderWarnings(container) {
+        const list = this._warnings();
+        if (!list.length) return;
+        const box = document.createElement('div');
+        box.className = 'contingency-warnings';
+        box.style.cssText = 'margin:0 0 16px 0;padding:10px 12px;border:1px solid #f0c36d;background:#fff8e1;color:#5d4300;border-radius:6px;font-size:13px;line-height:1.5;';
+        box.innerHTML = `<strong>Warnings (${list.length})</strong><ul style="margin:4px 0 0 0;padding-left:18px;">`
+            + list.map(w => `<li>${this._escape(w)}</li>`).join('') + '</ul>';
         container.appendChild(box);
     }
 
@@ -766,6 +783,7 @@ export class ContingencyResultsDialog {
                 this._csv(detail)
             ].join(','));
         });
+        this._warnings().forEach(w => lines.push(`Warning,${this._csv(w)}`));
         const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
         const url = URL.createObjectURL(blob);
         const a = document.createElement('a');
