@@ -10,6 +10,7 @@ import {
     getConnectedBusId,
     getLineBusEndpointsForPayload,
     getSwitchConnections,
+    getImpedanceConnections,
     getTransformerConnections,
     getThreeWindingConnections,
     updateTransformerBusConnections,
@@ -131,6 +132,26 @@ const COMPONENT_TYPES = {
     MOTOR: 'Motor',
 };
 
+const IN_SERVICE = { name: 'in_service', optional: true };
+const PHASE_POWERS = ['p_a_mw', 'p_b_mw', 'p_c_mw', 'q_a_mvar', 'q_b_mvar', 'q_c_mvar', 'sn_mva', 'scaling', 'type'];
+const FACTS_ANGLES = ['x_l_ohm', 'x_cvar_ohm', 'thyristor_firing_angle_degree', 'controllable', 'min_angle_degree', 'max_angle_degree'];
+
+/**
+ * Elements sent as the load flow sends them, with nothing of their own for the OPF. They were left out of its
+ * request, so the dispatch was found for a network without them. The backend says which it cannot model.
+ */
+const PLAIN_ELEMENTS = {
+    'Asymmetric Load': PHASE_POWERS,
+    'Asymmetric Static Generator': PHASE_POWERS,
+    'Ward': ['ps_mw', 'qs_mvar', 'pz_mw', 'qz_mvar'],
+    'Extended Ward': ['ps_mw', 'qs_mvar', 'pz_mw', 'qz_mvar', 'r_ohm', 'x_ohm', 'vm_pu'],
+    'Impedance': ['rft_pu', 'xft_pu', 'sn_mva'],
+    'SVC': [...FACTS_ANGLES, 'set_vm_pu'],
+    'TCSC': [...FACTS_ANGLES, 'set_p_to_mw'],
+    'SSC': ['r_ohm', 'x_ohm', 'set_vm_pu', 'vm_internal_pu', 'va_internal_degree', 'controllable'],
+};
+const TWO_ENDED = new Set(['Impedance', 'TCSC']);
+
 function optimalPowerFlowPandaPower(a, b, c) {
     // Create counters and arrays for different components
     const counters = {
@@ -158,6 +179,7 @@ function optimalPowerFlowPandaPower(a, b, c) {
         shuntReactor: 0,
         capacitor: 0,
         motor: 0,
+        plain: 0,
     };
 
     const componentArrays = {
@@ -189,6 +211,7 @@ function optimalPowerFlowPandaPower(a, b, c) {
         shuntReactor: [],
         capacitor: [],
         motor: [],
+        plain: [],
     };    
 
     // Cache commonly used functions and values
@@ -521,6 +544,29 @@ function optimalPowerFlowPandaPower(a, b, c) {
                             if (DC_COMPONENT_TYPES.includes(componentType)) {
                                 const built = buildDcPayloadRow(cell, componentType, counters, model);
                                 if (built) componentArrays[built.arrayKey].push(built.row);
+                                return;
+                            }
+
+                            if (Object.hasOwn(PLAIN_ELEMENTS, componentType)) {
+                                const { bus, ...ids } = baseData;
+                                let ends = { bus };
+                                if (TWO_ENDED.has(componentType)) {
+                                    try {
+                                        ends = getImpedanceConnections(cell);
+                                    } catch (error) {
+                                        alert(`${componentType} ${userFriendlyName} is not connected at both ends, so the optimal power flow leaves it out.`);
+                                        return;
+                                    }
+                                }
+                                componentArrays.plain.push({
+                                    typ: `${componentType}${counters.plain++}`,
+                                    ...ids,
+                                    ...ends,
+                                    ...getAttributesAsObject(cell, {
+                                        ...Object.fromEntries(PLAIN_ELEMENTS[componentType].map((key) => [key, key])),
+                                        in_service: IN_SERVICE,
+                                    }),
+                                });
                                 return;
                             }
 
@@ -1155,6 +1201,7 @@ function optimalPowerFlowPandaPower(a, b, c) {
                             ...componentArrays.load,
                             ...componentArrays.storage,
                             ...componentArrays.motor,
+                            ...componentArrays.plain,
                             ...componentArrays.VSC,
                             ...componentArrays.B2BVSC,
                             ...componentArrays.dcBus,
