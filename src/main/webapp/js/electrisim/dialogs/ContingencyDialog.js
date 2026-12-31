@@ -71,6 +71,16 @@ export class ContingencyDialog extends Dialog {
                 min: '50',
                 max: '200',
                 step: '1'
+            },
+            {
+                // An outage can leave a part of the network with a generator but no grid: cut off, or running on it.
+                id: 'keep_islands',
+                label: 'Islands with their own generator',
+                type: 'radio',
+                options: [
+                    { value: 'false', label: 'Count as cut off', default: true },
+                    { value: 'true', label: 'Keep running on their generator' }
+                ]
             }
         ];
     }
@@ -87,14 +97,15 @@ export class ContingencyDialog extends Dialog {
         super.show(async (values) => {
             console.log('ContingencyDialog Analyze button clicked, values:', values);
 
-            // Array order matches contingencyAnalysis.js: element_type, voltage_limits, thermal_limits, min/max V, max loading
+            // Array order matches contingencyAnalysis.js: element_type, voltage_limits, thermal_limits, min/max V, max loading, keep islands
             const valuesArray = [
                 values[0],  // element_type
                 values[1],  // voltage_limits
                 values[2],  // thermal_limits
                 values[3],  // min_vm_pu
                 values[4],  // max_vm_pu
-                values[5]   // max_loading_percent
+                values[5],  // max_loading_percent
+                values[6]   // keep_islands
             ];
 
             console.log('ContingencyDialog: Calling callback with values array:', valuesArray);

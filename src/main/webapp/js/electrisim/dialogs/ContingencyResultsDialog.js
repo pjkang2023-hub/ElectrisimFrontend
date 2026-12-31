@@ -428,16 +428,18 @@ export class ContingencyResultsDialog {
 
     _groupViolations(violations) {
         // Loss of supply (a bus the outage cuts off) first: it is the worst.
-        const groups = { supply: [], voltage: [], thermal: [], other: [] };
+        const groups = { supply: [], island: [], voltage: [], thermal: [], other: [] };
         violations.forEach(v => {
             const t = (v.type || 'other').toLowerCase();
             if (t === 'supply') groups.supply.push(v);
+            else if (t === 'island') groups.island.push(v);
             else if (t === 'voltage') groups.voltage.push(v);
             else if (t === 'thermal') groups.thermal.push(v);
             else groups.other.push(v);
         });
         if (!groups.other.length) delete groups.other;
         if (!groups.supply.length) delete groups.supply;
+        if (!groups.island.length) delete groups.island;
         return groups;
     }
 
