@@ -238,7 +238,7 @@ export class ThreeWindingTransformerDialog extends Dialog {
                 description: 'Vector group of the transformer (e.g., YNynd, YNdyn, YNdd)',
                 type: 'select',
                 value: this.data.vector_group,
-                options: ['YNynd', 'YNdyn', 'YNdd']
+                options: ['YNynd', 'YNdyn', 'YNdd', 'YNyy', 'Dynyn']
             },
             {
                 id: 'tap_side',

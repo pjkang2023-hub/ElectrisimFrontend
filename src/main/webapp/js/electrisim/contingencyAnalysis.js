@@ -375,6 +375,7 @@ function contingencyAnalysisPandaPower(a, b, c) {
                     min_vm_pu: params?.[3] ?? '0.95',
                     max_vm_pu: params?.[4] ?? '1.05',
                     max_loading_percent: params?.[5] ?? '100',
+                    keep_islands: params?.[6] ?? 'false',
                     user_email: getUserEmailForContingency()
                 };
 
